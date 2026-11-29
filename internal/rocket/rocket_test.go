@@ -188,3 +188,21 @@ func TestLiftCoeffVsAttack(t *testing.T) {
 		t.Fatalf("oczekiwane Fx<0; F=%v", f)
 	}
 }
+
+// TestAeroWindMatchesVel: gdy rakieta płynie z wiatrem (Vel == Wind), V_rel = 0 → brak aero.
+func TestAeroWindMatchesVel(t *testing.T) {
+	r := NewStarship(vec.Vec2{Y: 500}, vec.Vec2{X: 10, Y: 0})
+	r.Wind = vec.Vec2{X: 10, Y: 0}
+	if f := r.AeroForce(); f.Len() != 0 {
+		t.Fatalf("Vel==Wind → AeroForce powinno być 0, jest %+v", f)
+	}
+}
+
+// TestAeroWindPushesSideways: stojąca rakieta w wietrze +X dostaje siłę w +X.
+func TestAeroWindPushesSideways(t *testing.T) {
+	r := NewStarship(vec.Vec2{Y: 500}, vec.Vec2{})
+	r.Wind = vec.Vec2{X: 10, Y: 0}
+	if f := r.AeroForce(); f.X <= 0 {
+		t.Fatalf("wiatr +X powinien pchać w +X, AeroForce.X=%v", f.X)
+	}
+}

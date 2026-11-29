@@ -336,6 +336,22 @@
       font-size: 11px;
     }
 
+    /* Wiersz z listą wyboru (typ wiatru) i podpowiedzią pod spodem. */
+    .param-row select {
+      grid-column: 1 / -1;
+      width: 100%;
+    }
+
+    .param-row .param-hint {
+      grid-column: 1 / -1;
+      color: var(--panel-muted);
+      font-size: 10px;
+    }
+
+    .param-row.disabled {
+      opacity: 0.45;
+    }
+
     .param-row label {
       grid-column: 1 / -1;
       color: var(--panel-muted);
@@ -446,6 +462,14 @@
         </div>
       </details>
 
+      <details class="section" id="sec-wind" open>
+        <summary>Wiatr</summary>
+        <div class="section-body">
+          <p class="hint">Wiatr boczny</p>
+          <div id="wind-root"></div>
+        </div>
+      </details>
+
       <details class="section" id="sec-live" open>
         <summary>Telemetria</summary>
         <div class="section-body">
@@ -472,7 +496,7 @@
     <button id="btn-pause">Pauza</button>
     <button id="btn-reset">Reset</button>
   </div>
-  <script type="module" src="app.js?v=14"></script>
+  <script type="module" src="app.js?v=16"></script>
 </body>
 
 </html>

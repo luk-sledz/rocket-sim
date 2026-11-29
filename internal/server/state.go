@@ -22,6 +22,7 @@ type StateMsg struct {
 	Fl         float64 `json:"fl"`         // |siła nośna| [N]
 	Cd         float64 `json:"cd"`         // współczynnik oporu Cd(α)
 	Cl         float64 `json:"cl"`         // współczynnik nośnej Cl(α)
+	WindX      float64 `json:"windX"`      // wiatr boczny Wx [m/s], + = w prawo (+X)
 	Catching   bool    `json:"catching"`   // w oknie chwytu, ramiona się zamykają
 	Caught     bool    `json:"caught"`
 	Crashed    bool    `json:"crashed"`
@@ -49,6 +50,7 @@ func Snapshot(r *rocket.Rocket, t float64, catching, caught, crashed bool) State
 		Fl:         fl.Len(),
 		Cd:         r.DragCoeff(),
 		Cl:         r.LiftCoeff(),
+		WindX:      r.Wind.X,
 		Catching:   catching,
 		Caught:     caught,
 		Crashed:    crashed,

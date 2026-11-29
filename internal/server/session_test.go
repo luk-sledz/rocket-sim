@@ -7,6 +7,7 @@ import (
 	"rocket-sim/internal/control"
 	"rocket-sim/internal/rocket"
 	"rocket-sim/internal/vec"
+	"rocket-sim/internal/wind"
 )
 
 // TestSanitizeSessionConfigClamp sprawdza clamp zakresów i naprawę NaN.
@@ -190,5 +191,61 @@ func TestTelemetryMovesDuringCatching(t *testing.T) {
 	// paliwo albo throttle powinny żyć (hover zużywa paliwo)
 	if s1.Fuel >= s0.Fuel && s1.Throttle == 0 {
 		t.Fatalf("brak oznak działania regulatora: fuel %v→%v thr=%v", s0.Fuel, s1.Fuel, s1.Throttle)
+	}
+}
+
+// TestSanitizeWind sprawdza clamp zakresów wiatru i naprawę złego typu / NaN.
+func TestSanitizeWind(t *testing.T) {
+	cfg := DefaultSessionConfig()
+	cfg.Wind.Speed = 999
+	cfg.Wind.GustPeriod = 0.1
+	got, err := sanitizeSessionConfig(cfg)
+	if err != nil {
+		t.Fatalf("clamp nie powinien dawać błędu: %v", err)
+	}
+	if got.Wind.Speed != 30 || got.Wind.GustPeriod != 2 {
+		t.Fatalf("clamp: speed=%v period=%v", got.Wind.Speed, got.Wind.GustPeriod)
+	}
+
+	cfg = DefaultSessionConfig()
+	cfg.Wind.Type = "tornado"
+	cfg.Wind.Speed = math.NaN()
+	got, err = sanitizeSessionConfig(cfg)
+	if err == nil {
+		t.Fatal("oczekiwany błąd przy złym typie / NaN")
+	}
+	if got.Wind.Type != wind.TypeConstant || got.Wind.Speed != 0 {
+		t.Fatalf("po naprawie: %+v", got.Wind)
+	}
+}
+
+// TestTickAppliesWind sprawdza, że Tick przepisuje wiatr z konfiguracji do rakiety i telemetrii.
+func TestTickAppliesWind(t *testing.T) {
+	s := NewSession()
+	cfg := DefaultSessionConfig()
+	cfg.Wind = wind.Config{Type: wind.TypeConstant, Speed: 12, GustPeriod: 10}
+	if err := s.SetConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	s.running = true
+	s.mu.Unlock()
+	s.Tick(0.005)
+	if got := s.State().WindX; got != 12 {
+		t.Fatalf("WindX: got %v want 12", got)
+	}
+}
+
+// TestResetConfigWind sprawdza, że ResetConfig przywraca wiatr domyślny.
+func TestResetConfigWind(t *testing.T) {
+	s := NewSession()
+	cfg := DefaultSessionConfig()
+	cfg.Wind.Speed = 5
+	if err := s.SetConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	s.ResetConfig()
+	if got := s.Config().Wind; got != wind.DefaultConfig {
+		t.Fatalf("Wind po ResetConfig: %+v", got)
 	}
 }

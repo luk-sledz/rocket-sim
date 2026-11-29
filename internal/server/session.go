@@ -9,6 +9,7 @@ import (
 	"rocket-sim/internal/control"
 	"rocket-sim/internal/rocket"
 	"rocket-sim/internal/vec"
+	"rocket-sim/internal/wind"
 )
 
 const (
@@ -35,6 +36,7 @@ type SessionConfig struct {
 	Lateral  control.LateralConfig  `json:"lateral"`
 	Attitude control.AttitudeConfig `json:"attitude"`
 	IC       InitialConditions      `json:"ic"`
+	Wind     wind.Config            `json:"wind"`
 }
 
 // DefaultSessionConfig zwraca domyślną konfigurację sesji zgodną z obecnym CLI.
@@ -50,6 +52,7 @@ func DefaultSessionConfig() SessionConfig {
 			Vy:    defaultInitVy,
 			Angle: defaultInitAngle,
 		},
+		Wind: wind.DefaultConfig,
 	}
 }
 
@@ -168,6 +171,22 @@ func sanitizeSessionConfig(cfg SessionConfig) (SessionConfig, error) {
 	s.IC.Vy = clamp(s.IC.Vy, -500, 100)
 	s.IC.Angle = clamp(s.IC.Angle, -0.6, 0.6)
 
+	// Wind
+	if !wind.ValidType(s.Wind.Type) {
+		s.Wind.Type = d.Wind.Type
+		invalid = true
+	}
+	if !finite(s.Wind.Speed) {
+		s.Wind.Speed = d.Wind.Speed
+		invalid = true
+	}
+	if !finite(s.Wind.GustPeriod) {
+		s.Wind.GustPeriod = d.Wind.GustPeriod
+		invalid = true
+	}
+	s.Wind.Speed = clamp(s.Wind.Speed, -30, 30)
+	s.Wind.GustPeriod = clamp(s.Wind.GustPeriod, 2, 60)
+
 	if invalid {
 		return s, fmt.Errorf("set config: wykryto niefinitywne liczby (NaN/Inf)")
 	}
@@ -183,13 +202,21 @@ func newRocket(ic InitialConditions) *rocket.Rocket {
 	return r
 }
 
+// applyWindUnlocked ustawia r.Wind z cfg.Wind dla bieżącego czasu s.t i wysokości rakiety.
+// Wywołujący musi trzymać s.mu.
+func (s *Session) applyWindUnlocked() {
+	s.r.Wind = s.cfg.Wind.At(s.t, s.r.Pos.Y)
+}
+
 // NewSession tworzy zapauzowaną sesję.
 func NewSession() *Session {
 	cfg := DefaultSessionConfig()
-	return &Session{
+	s := &Session{
 		r:   newRocket(cfg.IC),
 		cfg: cfg,
 	}
+	s.applyWindUnlocked() // telemetria przed startem zgodna z konfiguracją
+	return s
 }
 
 // resetUnlocked wraca do IC i czyści flagi końca lotu.
@@ -202,6 +229,7 @@ func (s *Session) resetUnlocked() {
 	s.hold = 0
 	s.caught = false
 	s.crashed = false
+	s.applyWindUnlocked() // t=0 i nowa rakieta → świeży wiatr
 }
 
 // Start wznawia symulację.
@@ -283,6 +311,7 @@ func (s *Session) Tick(dt float64) {
 	desiredVx := control.LateralDesiredVx(r.Pos.X, cfg.Lateral)
 	r.AngleCmd = control.LateralAngleFromVx(r.Vel.X, desiredVx, cfg.Lateral)
 	r.GimbalCmd = control.AttitudeGimbal(r.Angle, r.AngleCmd, r.AngularVel, cfg.Attitude)
+	s.applyWindUnlocked() // wiatr dla aktualnych t i Pos.Y, przed całkowaniem
 	r.Step(dt)
 	s.t += dt
 

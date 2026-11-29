@@ -399,6 +399,7 @@ const LIVE_FIELDS = [
   { key: "fl", label: "Nośna Fl", width: 14, fmt: (s) => `Fl =${fmtNum(s.fl, 0, 7)} N` },
   { key: "cd", label: "Wsp. oporu Cd", width: 11, fmt: (s) => `Cd =${fmtNum(s.cd, 2, 6)}` },
   { key: "cl", label: "Wsp. nośnej Cl", width: 11, fmt: (s) => `Cl =${fmtNum(s.cl, 2, 6)}` },
+  { key: "windX", label: "Wiatr Wx", width: 16, fmt: (s) => `Wx =${fmtNum(s.windX, 1, 6)} m/s` },
 ];
 
 // Domyślnie włączone: kinematyka + sterowanie + paliwo (bez Cd/Cl/Fd/Fl).
@@ -482,7 +483,7 @@ const CHART_WINDOW = 90; // s — ile historii trzymamy
 const CHART_KEYS = [
   "t", "x", "y", "vx", "vy", "speed",
   "angle", "angularVel", "gimbal", "throttle",
-  "fd", "fl", "cd", "cl",
+  "fd", "fl", "cd", "cl", "windX",
 ];
 
 // chartStore: próbki z WS; przy spadku t (Reset/Start po końcu) czyścimy bufor.
@@ -576,6 +577,7 @@ const SIGNAL_OPTIONS = [
   { key: "fl", label: "Nośna Fl [N]" },
   { key: "cd", label: "Wsp. oporu Cd [-]" },
   { key: "cl", label: "Wsp. nośnej Cl [-]" },
+  { key: "windX", label: "Wiatr Wx [m/s]" },
 ];
 
 function signalLabel(key) {
@@ -1261,6 +1263,7 @@ const DEFAULT_PARAMS = {
   lateral: { posKp: 0.25, maxLateralSpeed: 25, velKp: 0.08, maxTilt: 0.15 },
   attitude: { kp: 1.5, kd: 0.4, maxGimbalAngle: 0.2 },
   ic: { x: -100, y: 1000, vx: 0, vy: -100, angle: 0 },
+  wind: { type: "constant", speed: 0, gustPeriod: 10 }, // = wind.DefaultConfig
 };
 
 // PARAM_SECTIONS: dwa zamykane foldy — Regulatory (gains) i Warunki początkowe (IC).
@@ -1418,7 +1421,72 @@ function syncParamInputs() {
     p.range.value = v;
     p.number.value = v;
   }
+  syncWindUi();
 }
+
+// ---------- Wiatr: osobna sekcja w lewym panelu ----------
+// Typy zgodne z wind.Type* w Go; hint opisuje wybrany model.
+const WIND_TYPES = [
+  { value: "constant", label: "Stały", hint: "Wiatr wieje równo przez cały lot." },
+  { value: "gust", label: "Porywy", hint: "Wiatr cyklicznie narasta do zadanej siły i cichnie." },
+  { value: "shear", label: "Wzrost z wysokością", hint: "Im wyżej, tym silniejszy wiatr; przy ziemi jest słabszy." },
+];
+
+const windRoot = document.getElementById("wind-root");
+
+// Wiersz: lista typów + podpowiedź pod spodem.
+const windTypeRow = document.createElement("div");
+windTypeRow.className = "param-row";
+const windTypeLabel = document.createElement("label");
+windTypeLabel.textContent = "Typ wiatru";
+const windSelect = document.createElement("select");
+for (const t of WIND_TYPES) {
+  const o = document.createElement("option");
+  o.value = t.value;
+  o.textContent = t.label;
+  windSelect.appendChild(o);
+}
+const windHint = document.createElement("div");
+windHint.className = "param-hint";
+windTypeRow.append(windTypeLabel, windSelect, windHint);
+windRoot.appendChild(windTypeRow);
+
+// Pola liczbowe używają tego samego addParamRow co Konfiguracja.
+const windBox = document.createElement("div");
+windBox.className = "param-group";
+addParamRow(windBox, { path: ["wind", "speed"], label: "Prędkość wiatru S [m/s]", min: -30, max: 30, step: 0.5 });
+addParamRow(windBox, { path: ["wind", "gustPeriod"], label: "Okres porywu T [s]", min: 2, max: 60, step: 1 });
+windRoot.appendChild(windBox);
+
+// syncWindUi: select + hint z uiState, a T wyszarzone gdy typ ≠ porywy.
+function syncWindUi() {
+  const type = uiState.params.wind.type;
+  windSelect.value = type;
+  windHint.textContent = WIND_TYPES.find((t) => t.value === type)?.hint ?? "";
+  const gustRow = paramInputs.find((p) => p.path[1] === "gustPeriod");
+  const isGust = type === "gust";
+  gustRow.range.disabled = !isGust;
+  gustRow.number.disabled = !isGust;
+  gustRow.range.closest(".param-row").classList.toggle("disabled", !isGust);
+}
+
+windSelect.addEventListener("change", () => {
+  uiState.params.wind.type = windSelect.value;
+  syncWindUi();
+});
+
+const windActions = document.createElement("div");
+windActions.className = "param-actions";
+const btnWindApply = document.createElement("button");
+btnWindApply.type = "button";
+btnWindApply.textContent = "Zastosuj";
+const btnWindDefaults = document.createElement("button");
+btnWindDefaults.type = "button";
+btnWindDefaults.textContent = "Przywróć domyślne";
+windActions.append(btnWindApply, btnWindDefaults);
+windRoot.appendChild(windActions);
+
+syncWindUi();
 
 // ---------- WebSocket ----------
 // ws:// lub wss:// zależnie od tego, czy strona jest po http czy https
@@ -1451,8 +1519,9 @@ function send(type) {
   sendMsg({ type });
 }
 
-// Zastosuj: set_params + resetSim (IC wchodzą od razu).
-btnApply.onclick = () => {
+// applyParams: set_params + resetSim (IC i wiatr wchodzą od razu).
+// Wysyła cały uiState.params — Konfiguracja i Wiatr dzielą jeden stan sesji.
+function applyParams() {
   chartStore.clear();
   drawCharts();
   sendMsg({
@@ -1460,6 +1529,16 @@ btnApply.onclick = () => {
     params: cloneParams(uiState.params),
     resetSim: true,
   });
+}
+
+btnApply.onclick = applyParams;
+btnWindApply.onclick = applyParams;
+
+// Przywróć domyślne wiatru: tylko params.wind wraca do DEFAULT_PARAMS, reszta bez zmian.
+btnWindDefaults.onclick = () => {
+  uiState.params.wind = cloneParams(DEFAULT_PARAMS.wind);
+  syncParamInputs();
+  applyParams();
 };
 
 // Przywróć domyślne: reset_params w Go + suwaki z DEFAULT_PARAMS (DefaultSessionConfig).

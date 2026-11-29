@@ -53,6 +53,7 @@ type Rocket struct {
 	DragCd      float64  // współczynnik oporu Cd
 	DragCd90    float64  // Cd przy napływie z boku (α = π/2)
 	DragArea    float64  // powierzchnia odniesienia A [m²]
+	Wind        vec.Vec2 // wiatr w miejscu rakiety [m/s]; ustawiany z zewnątrz przed Step
 }
 
 func clamp(x, lo, hi float64) float64 {
@@ -112,18 +113,25 @@ func (r *Rocket) Alive() bool {
 	return r.Pos.Y > 0
 }
 
+// AirVel zwraca prędkość rakiety względem powietrza [m/s]: V_rel = Vel − Wind.
+// Bez wiatru (Wind = 0) to po prostu Vel.
+func (r *Rocket) AirVel() vec.Vec2 {
+	return r.Vel.Sub(r.Wind)
+}
+
 // Zwraca kąt z którego napływa powietrze na rakietę
 func (r *Rocket) AttackAngle() float64 {
-	speed := r.Vel.Len()
+	v := r.AirVel()
+	speed := v.Len()
 	if speed == 0 {
 		return 0
 	}
 	// oś kadłuba: Angle=0 → dziób w +Y
 	bx := math.Sin(r.Angle)
 	by := math.Cos(r.Angle)
-	// kierunek ruchu
-	ux := r.Vel.X / speed
-	uy := r.Vel.Y / speed
+	// kierunek ruchu względem powietrza
+	ux := v.X / speed
+	uy := v.Y / speed
 	dot := bx*ux + by*uy    // iloczyn skalarny wektorów b i u (a·b = cosα)
 	dot = clamp(dot, -1, 1) // ochrona przed acos NaN z błędów float
 	return math.Acos(dot)   // rad — kąt między dziobem kadłuba a kierunkiem Vel
@@ -139,14 +147,15 @@ func (r *Rocket) DragCoeff() float64 {
 // LiftCoeff zwraca Cl(α) = ½·(Cd90−Cd0)·sin(2α),
 // α znakowane: atan2(û_vel×û_body, û_body·û_vel) ∈ (−π, π].
 func (r *Rocket) LiftCoeff() float64 {
-	speed := r.Vel.Len()
+	v := r.AirVel()
+	speed := v.Len()
 	if speed == 0 {
 		return 0
 	}
 	bx := math.Sin(r.Angle)
 	by := math.Cos(r.Angle)
-	ux := r.Vel.X / speed
-	uy := r.Vel.Y / speed
+	ux := v.X / speed
+	uy := v.Y / speed
 	dot := bx*ux + by*uy
 	cross := ux*by - uy*bx
 	alpha := math.Atan2(cross, dot)
@@ -156,26 +165,28 @@ func (r *Rocket) LiftCoeff() float64 {
 // Zwraca siłę dragu [N], Fd = −q·Cd·S·û_vel;
 
 func (r *Rocket) DragForce() vec.Vec2 {
-	speed := r.Vel.Len()
+	v := r.AirVel()
+	speed := v.Len()
 	if speed == 0 {
 		return vec.Vec2{}
 	}
 	q := 0.5 * AirDensity * speed * speed
-	ux := r.Vel.X / speed
-	uy := r.Vel.Y / speed
+	ux := v.X / speed
+	uy := v.Y / speed
 	fd := -q * r.DragCoeff() * r.DragArea
 	return vec.Vec2{X: fd * ux, Y: fd * uy}
 }
 
 // Zwraca siłę liftu [N], Fl = q·Cl·S·û_perp; û_perp = (−uy, ux).
 func (r *Rocket) LiftForce() vec.Vec2 {
-	speed := r.Vel.Len()
+	v := r.AirVel()
+	speed := v.Len()
 	if speed == 0 {
 		return vec.Vec2{}
 	}
 	q := 0.5 * AirDensity * speed * speed
-	ux := r.Vel.X / speed
-	uy := r.Vel.Y / speed
+	ux := v.X / speed
+	uy := v.Y / speed
 	fl := q * r.LiftCoeff() * r.DragArea
 	return vec.Vec2{X: fl * (-uy), Y: fl * ux}
 }

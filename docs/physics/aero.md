@@ -2,13 +2,14 @@
 
 Dokument opisuje model siły aerodynamicznej zaimplementowany w [`internal/rocket`](../../internal/rocket/rocket.go) oraz pochodzenie współczynników użytych w kodzie. Bibliografia: [`docs/refs/README.md`](../refs/README.md).
 
-**Implementacja:** `AttackAngle`, `DragCoeff`, `LiftCoeff`, `DragForce`, `LiftForce`, `AeroForce` w [`rocket.go`](../../internal/rocket/rocket.go). Integrator dodaje `AeroForce` w środku masy wewnątrz `Step` (bez momentu aerodynamicznego).
+**Implementacja:** `AirVel`, `AttackAngle`, `DragCoeff`, `LiftCoeff`, `DragForce`, `LiftForce`, `AeroForce` w [`rocket.go`](../../internal/rocket/rocket.go). Integrator dodaje `AeroForce` w środku masy wewnątrz `Step` (bez momentu aerodynamicznego).
 
 ## Zakres
 
 | Uwzględnione | Poza zakresem |
 |--------------|---------------|
-| Opór i siła nośna w osiach wiatru (\(C_d(\alpha)\), \(C_l(\alpha)\)) | Wiatr, \(\rho(h)\), tabele Mach / Re |
+| Opór i siła nośna w osiach wiatru (\(C_d(\alpha)\), \(C_l(\alpha)\)) | \(\rho(h)\), tabele Mach / Re |
+| Wiatr boczny przez prędkość względną \(\mathbf{v}_{\mathrm{rel}}=\mathbf{v}-\mathbf{W}\) (model wiatru: [`wind.md`](wind.md)) | Wiatr pionowy, turbulencja losowa |
 | \(C_d\) z \(\alpha\) nieznakowanym (`acos`); \(C_l\) z \(\alpha\) znakowanym (`atan2`) | Moment względem środka ciśnienia |
 | Stała powierzchnia odniesienia \(S_{\mathrm{ref}}\) | Sterowanie belly-flop / klapy |
 | Stała gęstość na poziomie morza | Osie ciała (\(C_N\), \(C_A\)) zamiast osi wiatru |
@@ -21,12 +22,15 @@ Logika postawy i ciągu znajduje się w `internal/control` i nie zawiera osobnyc
 |--------|-----------|
 | `Angle` | Kąt kadłuba [rad]; `0` = dziób w kierunku \(+Y\) |
 | \(\hat{u}_{\mathrm{body}}\) | \((\sin\mathrm{Angle},\ \cos\mathrm{Angle})\) |
-| \(\mathbf{v}\) / `Vel` | Prędkość inercjalna; przy braku wiatru napływ z \(-\mathbf{v}\) |
+| \(\mathbf{v}\) / `Vel` | Prędkość inercjalna (względem ziemi) |
+| \(\mathbf{W}\) / `Wind` | Wiatr w miejscu rakiety [m/s], ustawiany przez sesję |
+| \(\mathbf{v}_{\mathrm{rel}}\) / `AirVel()` | \(\mathbf{v}-\mathbf{W}\); napływ powietrza na rakietę z \(-\mathbf{v}_{\mathrm{rel}}\) |
+| \(\hat{u}_{\mathrm{vel}}\) | \(\mathbf{v}_{\mathrm{rel}}/\lvert\mathbf{v}_{\mathrm{rel}}\rvert\) — kierunek prędkości względem powietrza (we wszystkich wzorach poniżej) |
 | \(\alpha_d\) | Kąt ataku nieznakowany, \(\alpha_d\in[0,\pi]\) — używany w \(C_d\) |
 | \(\alpha_l\) | Kąt ataku znakowany, \(\alpha_l\in(-\pi,\pi]\) — używany w \(C_l\) |
 | \(S_{\mathrm{ref}}\) | `DragArea` (przekrój spodu / bazy) |
 
-Przy \(|\mathbf{v}|=0\) przyjmuje się \(\alpha_d:=\alpha_l:=0\) oraz \(\mathbf{F}_{\mathrm{aero}}=\mathbf{0}\).
+Przy \(|\mathbf{v}_{\mathrm{rel}}|=0\) przyjmuje się \(\alpha_d:=\alpha_l:=0\) oraz \(\mathbf{F}_{\mathrm{aero}}=\mathbf{0}\) (np. rakieta niesiona z wiatrem, \(\mathbf{v}=\mathbf{W}\)). Bez wiatru \(\mathbf{v}_{\mathrm{rel}}=\mathbf{v}\) i model jest identyczny jak wcześniej.
 
 ## Równania
 
@@ -87,7 +91,7 @@ Przykład (spadek w dół, \(\hat{u}_{\mathrm{vel}}=(0,-1)\), \(\hat{u}_{\perp}=
 ### Siła aerodynamiczna
 
 \[
-q = \tfrac12\rho\,|\mathbf{v}|^{2},
+q = \tfrac12\rho\,|\mathbf{v}_{\mathrm{rel}}|^{2},
 \]
 
 \[
@@ -130,12 +134,13 @@ Wartości mają charakter oszacowań inżynierskich, nie dopasowań z tunelu aer
 | Osobne \(C_N\) / \(C_A\) (lub \(C_d\)+\(C_l\)) | \(C_d(\alpha_d)\) oraz \(C_l(\alpha_l)\) w osiach wiatru |
 | \(C_{dn}(M_n,Re_n)\), współczynnik smukłości \(\eta\) | Stałe \(C_{d0}\), \(C_{d90}\) |
 | Moment aerodynamiczny względem COP | Siła wyłącznie w COM |
-| Atmosfera i wiatr | Stałe \(\rho\); inercjalne `Vel` |
+| Atmosfera i wiatr | Stałe \(\rho\); wiatr jako jeden wektor \(\mathbf{W}\) w COM (bez gradientu wzdłuż kadłuba) |
 
 ## Mapowanie na kod
 
 | Wielkość | Symbol / API |
 |----------|--------------|
+| \(\mathbf{v}_{\mathrm{rel}}\) | `AirVel()` |
 | \(\alpha_d\) | `AttackAngle()` |
 | \(C_d(\alpha_d)\) | `DragCoeff()` |
 | \(\alpha_l\), \(C_l(\alpha_l)\) | `LiftCoeff()` |
@@ -143,11 +148,10 @@ Wartości mają charakter oszacowań inżynierskich, nie dopasowań z tunelu aer
 | \(\mathbf{F}_l\) | `LiftForce()` |
 | \(\mathbf{F}_{\mathrm{aero}}\) | `AeroForce()` = `DragForce` + `LiftForce` |
 | Całkowanie | `Step` → `force.Add(r.AeroForce())` |
-| Testy regresji | `TestAeroForceZeroVel`, `TestAeroForceOpposesVel`, `TestDragCoeffVsAttack`, `TestLiftCoeffVsAttack` |
+| Testy regresji | `TestAeroForceZeroVel`, `TestAeroForceOpposesVel`, `TestDragCoeffVsAttack`, `TestLiftCoeffVsAttack`, `TestAeroWindMatchesVel`, `TestAeroWindPushesSideways` |
 
 ## Prace przyszłe
 
-- Prędkość względna \(\mathbf{v}_{\mathrm{rel}}=\mathbf{v}-\mathbf{W}\).
 - Moment aerodynamiczny (COP ≠ COM).
 - \(\rho(h)\) oraz tabelaryczne współczynniki.
 - Model w osiach ciała (\(C_n\sim\sin^{2}\alpha\)) zamiast (lub obok) osi wiatru.
