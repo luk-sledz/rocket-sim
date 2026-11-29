@@ -3,7 +3,7 @@
 
 <head>
   <meta charset="utf-8" />
-  <title>rocket-sim</title>
+  <title>Rocket-Sim · Soft Catch</title>
   <script type="importmap">
     {
       "imports": {
@@ -13,32 +13,466 @@
     }
   </script>
   <style>
-    body { margin: 0; overflow: hidden; }
-    canvas { display: block; }
-    #log {
-      position: fixed; top: 8px; left: 8px; margin: 0; padding: 6px;
-      color: #fff; font: 12px monospace; background: rgba(0, 0, 0, 0.5);
+    :root {
+      --panel-w: 280px;
+      --charts-w: 400px;
+      --panel-bg: rgba(12, 16, 22, 0.88);
+      --panel-border: rgba(255, 255, 255, 0.12);
+      --panel-text: #e8eef5;
+      --panel-muted: #9aa7b5;
+      --accent: #5b9fd4;
     }
-    #ui { position: fixed; bottom: 12px; left: 12px; display: flex; gap: 8px; }
-    #ui button { font: 14px sans-serif; padding: 8px 16px; cursor: pointer; }
+
+    body {
+      margin: 0;
+      overflow: hidden;
+      font-family: "Segoe UI", system-ui, sans-serif;
+    }
+
+    canvas {
+      display: block;
+    }
+
+    #panel,
+    #panel-charts {
+      position: fixed;
+      top: 0;
+      bottom: 0;
+      background: var(--panel-bg);
+      color: var(--panel-text);
+      display: flex;
+      flex-direction: column;
+      z-index: 20;
+      overflow: hidden;
+    }
+
+    #panel {
+      left: 0;
+      width: var(--panel-w);
+      border-right: 1px solid var(--panel-border);
+    }
+
+    #panel-charts {
+      right: 0;
+      width: var(--charts-w);
+      border-left: 1px solid var(--panel-border);
+    }
+
+    .panel-header {
+      padding: 12px 14px 8px;
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--panel-muted);
+      border-bottom: 1px solid var(--panel-border);
+      flex: 0 0 auto;
+    }
+
+    #panel-body,
+    #charts-body {
+      flex: 1 1 auto;
+      overflow-y: auto;
+      padding-bottom: 12px;
+    }
+
+    details.section {
+      border-bottom: 1px solid var(--panel-border);
+    }
+
+    details.section>summary {
+      list-style: none;
+      cursor: pointer;
+      padding: 10px 14px;
+      font-size: 14px;
+      font-weight: 600;
+      user-select: none;
+    }
+
+    details.section>summary::-webkit-details-marker {
+      display: none;
+    }
+
+    details.section>summary::before {
+      content: "▸";
+      display: inline-block;
+      width: 1em;
+      color: var(--accent);
+      transition: transform 0.12s ease;
+    }
+
+    details.section[open]>summary::before {
+      transform: rotate(90deg);
+    }
+
+    .section-body {
+      padding: 0 14px 12px;
+      font-size: 12px;
+      color: var(--panel-muted);
+    }
+
+    .hint {
+      margin: 0 0 8px;
+      line-height: 1.4;
+    }
+
+    .field-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 4px 8px;
+    }
+
+    .field-grid label {
+      display: flex;
+      align-items: flex-start;
+      gap: 6px;
+      color: var(--panel-text);
+      cursor: pointer;
+      font-size: 11px;
+      line-height: 1.25;
+      white-space: normal;
+    }
+
+    .field-grid input {
+      accent-color: var(--accent);
+    }
+
+    #charts-body {
+      padding: 10px 12px 12px;
+    }
+
+    .chart-toggles {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px 12px;
+      margin-bottom: 10px;
+    }
+
+    .chart-toggles label {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--panel-text);
+      cursor: pointer;
+      font-size: 12px;
+    }
+
+    .chart-toggles input {
+      accent-color: var(--accent);
+    }
+
+    .chart-block {
+      margin-bottom: 12px;
+      background: rgba(0, 0, 0, 0.28);
+      border-radius: 4px;
+      padding: 8px;
+    }
+
+    .chart-head {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+
+    .chart-block h4 {
+      margin: 0;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--panel-text);
+      flex: 1 1 auto;
+    }
+
+    /* Skala: − / Auto / + względem środka zakresu danych. */
+    .chart-scale {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      flex: 0 0 auto;
+    }
+
+    .chart-scale button {
+      font: 11px sans-serif;
+      padding: 2px 6px;
+      min-width: 1.6em;
+      cursor: pointer;
+      line-height: 1.2;
+    }
+
+    .chart-scale-val {
+      font: 10px ui-monospace, monospace;
+      color: var(--panel-muted);
+      min-width: 2.6em;
+      text-align: right;
+    }
+
+    .chart-block canvas {
+      display: block;
+      width: 100%;
+      height: 180px;
+      background: rgba(0, 0, 0, 0.3);
+      border-radius: 2px;
+    }
+
+    .chart-legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px 12px;
+      margin-top: 6px;
+      font-size: 11px;
+      color: var(--panel-muted);
+    }
+
+    .chart-legend span::before {
+      content: "";
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 1px;
+      margin-right: 4px;
+      vertical-align: -1px;
+      background: var(--swatch, #fff);
+    }
+
+    #btn-clear-charts {
+      margin-top: 2px;
+      font: 12px sans-serif;
+      padding: 5px 10px;
+      cursor: pointer;
+    }
+
+    .chart-custom-builder {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px 8px;
+      margin-bottom: 8px;
+      font-size: 12px;
+      color: var(--panel-text);
+    }
+
+    .chart-custom-builder select {
+      font: 12px sans-serif;
+      padding: 3px 6px;
+      max-width: 120px;
+    }
+
+    .chart-custom-builder .warn {
+      width: 100%;
+      color: #e0a35b;
+      margin: 0;
+    }
+
+    .chart-custom-builder button,
+    #btn-add-custom {
+      font: 12px sans-serif;
+      padding: 3px 8px;
+      cursor: pointer;
+    }
+
+    #btn-add-custom {
+      margin: 4px 0 10px;
+    }
+
+    .chart-custom-builder .btn-remove {
+      margin-left: auto;
+    }
+
+    /* Zamykane bloki Regulatory / Warunki początkowe wewnątrz Konfiguracji. */
+    details.param-fold {
+      margin-bottom: 8px;
+      border: 1px solid var(--panel-border);
+      border-radius: 4px;
+    }
+
+    details.param-fold>summary {
+      list-style: none;
+      cursor: pointer;
+      padding: 8px 10px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--panel-text);
+      user-select: none;
+    }
+
+    details.param-fold>summary::-webkit-details-marker {
+      display: none;
+    }
+
+    details.param-fold>summary::before {
+      content: "▸";
+      display: inline-block;
+      width: 1em;
+      color: var(--accent);
+      transition: transform 0.12s ease;
+    }
+
+    details.param-fold[open]>summary::before {
+      transform: rotate(90deg);
+    }
+
+    .param-fold-body {
+      padding: 0 10px 8px;
+    }
+
+    .param-group {
+      margin-bottom: 10px;
+    }
+
+    .param-group h4 {
+      margin: 0 0 6px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--panel-muted);
+    }
+
+    .param-row {
+      display: grid;
+      grid-template-columns: 1fr 72px;
+      gap: 4px 6px;
+      align-items: center;
+      margin-bottom: 6px;
+      color: var(--panel-text);
+      font-size: 11px;
+    }
+
+    .param-row label {
+      grid-column: 1 / -1;
+      color: var(--panel-muted);
+    }
+
+    .param-row input[type="range"] {
+      width: 100%;
+      accent-color: var(--accent);
+    }
+
+    .param-row input[type="number"] {
+      width: 100%;
+      font: 11px ui-monospace, monospace;
+      padding: 2px 4px;
+      box-sizing: border-box;
+    }
+
+    .param-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 8px;
+    }
+
+    .param-actions button {
+      font: 12px sans-serif;
+      padding: 5px 10px;
+      cursor: pointer;
+    }
+
+    /* Pasek żywych danych między lewym a prawym panelem.
+       Każdy kanał ma stałą szerokość (ch), żeby cyfry nie przesuwały sąsiadów. */
+    #live-bar {
+      position: fixed;
+      top: 0;
+      left: calc(var(--panel-w));
+      right: calc(var(--charts-w));
+      z-index: 15;
+      display: flex;
+      align-items: baseline;
+      padding: 8px 14px;
+      background: var(--panel-bg);
+      border-bottom: 1px solid var(--panel-border);
+      color: #fff;
+      font: 12px/1.45 ui-monospace, "Cascadia Code", monospace;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      overflow-x: auto;
+      min-height: 1.45em;
+    }
+
+    #live-bar .live-ch {
+      flex: 0 0 auto;
+      width: var(--w, 14ch);
+      white-space: pre;
+      overflow: hidden;
+    }
+
+    #live-bar .live-sep {
+      flex: 0 0 auto;
+      padding: 0 0.55em;
+      opacity: 0.4;
+      user-select: none;
+    }
+
+    #live-bar .live-empty {
+      opacity: 0.7;
+    }
+
+    #ui {
+      position: fixed;
+      bottom: 12px;
+      left: calc(var(--panel-w) + 12px);
+      display: flex;
+      gap: 8px;
+      z-index: 5;
+    }
+
+    #ui button {
+      font: 14px sans-serif;
+      padding: 8px 16px;
+      cursor: pointer;
+    }
+
     #status {
-      position: fixed; top: 40%; width: 100%; text-align: center;
-      font: bold 64px sans-serif; color: #fff;
-      text-shadow: 0 0 8px #000; pointer-events: none;
+      position: fixed;
+      top: 40%;
+      width: 100%;
+      text-align: center;
+      font: bold 64px sans-serif;
+      color: #fff;
+      text-shadow: 0 0 8px #000;
+      pointer-events: none;
+      z-index: 6;
     }
   </style>
 </head>
 
 <body>
-  <!-- HUD: stan z serwera -->
-  <pre id="log">czekam na serwer...</pre>
+  <aside id="panel">
+    <div class="panel-header">Rocket-Sim · Soft Catch</div>
+    <div id="panel-body">
+      <details class="section" id="sec-params" open>
+        <summary>Konfiguracja</summary>
+        <div class="section-body">
+          <p class="hint">Dostosuj parametry symulacji.</p>
+          <div id="params-root"></div>
+        </div>
+      </details>
+
+      <details class="section" id="sec-live" open>
+        <summary>Telemetria</summary>
+        <div class="section-body">
+          <p class="hint">Wybierz kanały wyświetlane na pasku stanu.</p>
+          <div class="field-grid" id="live-fields"></div>
+        </div>
+      </details>
+    </div>
+  </aside>
+
+  <div id="live-bar">Oczekiwanie na połączenie…</div>
+
+  <aside id="panel-charts">
+    <div class="panel-header">Analiza przebiegów</div>
+    <div id="charts-body">
+      <p class="hint">Włącz presetowe przebiegi lub dodaj własny wykres Y(X).</p>
+      <div id="charts-root"></div>
+    </div>
+  </aside>
+
   <div id="status"></div>
   <div id="ui">
     <button id="btn-start">Start</button>
     <button id="btn-pause">Pauza</button>
     <button id="btn-reset">Reset</button>
   </div>
-  <script type="module" src="app.js"></script>
+  <script type="module" src="app.js?v=14"></script>
 </body>
 
 </html>

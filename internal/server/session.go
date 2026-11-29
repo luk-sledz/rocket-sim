@@ -1,6 +1,8 @@
 package server
 
 import (
+	"fmt"
+	"math"
 	"sync"
 	"time"
 
@@ -9,10 +11,53 @@ import (
 	"rocket-sim/internal/vec"
 )
 
+const (
+	defaultInitX     = -100.0
+	defaultInitY     = 1000.0
+	defaultInitVx    = 0.0
+	defaultInitVy    = -100.0
+	defaultInitAngle = 0.0
+)
+
+// InitialConditions trzyma warunki początkowe rakiety używane przy Reset.
+type InitialConditions struct {
+	X     float64 `json:"x"`
+	Y     float64 `json:"y"`
+	Vx    float64 `json:"vx"`
+	Vy    float64 `json:"vy"`
+	Angle float64 `json:"angle"`
+}
+
+// SessionConfig trzyma konfigurowalne parametry regulatorów i IC sesji.
+// Zmiana tej struktury nie zmienia równań sterowania, tylko ich współczynniki.
+type SessionConfig struct {
+	Altitude control.AltitudeConfig `json:"altitude"`
+	Lateral  control.LateralConfig  `json:"lateral"`
+	Attitude control.AttitudeConfig `json:"attitude"`
+	IC       InitialConditions      `json:"ic"`
+}
+
+// DefaultSessionConfig zwraca domyślną konfigurację sesji zgodną z obecnym CLI.
+func DefaultSessionConfig() SessionConfig {
+	return SessionConfig{
+		Altitude: control.DefaultAltitudeConfig,
+		Lateral:  control.DefaultLateralConfig,
+		Attitude: control.DefaultAttitudeConfig,
+		IC: InitialConditions{
+			X:     defaultInitX,
+			Y:     defaultInitY,
+			Vx:    defaultInitVx,
+			Vy:    defaultInitVy,
+			Angle: defaultInitAngle,
+		},
+	}
+}
+
 // Session to jedna symulacja: rakieta, czas i flagi, chronione mutexem.
 type Session struct {
 	mu      sync.Mutex
 	r       *rocket.Rocket
+	cfg     SessionConfig
 	t       float64
 	running bool
 	// catching: w oknie chwytu (ramiona się zamykają); fizyka i regulatory dalej działają.
@@ -23,25 +68,152 @@ type Session struct {
 	crashed  bool
 }
 
-// newRocket tworzy rakietę z tymi samymi warunkami początkowymi co CLI.
-func newRocket() *rocket.Rocket {
-	pos := vec.Vec2{X: -100, Y: 1000}
-	vel := vec.Vec2{Y: -100}
-	return rocket.NewStarship(pos, vel)
+// finite zwraca true tylko dla liczb skończonych (bez NaN i Inf).
+func finite(x float64) bool {
+	return !math.IsNaN(x) && !math.IsInf(x, 0)
+}
+
+// clamp ogranicza wartość x do zakresu [lo, hi].
+func clamp(x, lo, hi float64) float64 {
+	if x < lo {
+		return lo
+	}
+	if x > hi {
+		return hi
+	}
+	return x
+}
+
+// sanitizeSessionConfig waliduje i ogranicza parametry konfiguracji do bezpiecznych zakresów.
+func sanitizeSessionConfig(cfg SessionConfig) (SessionConfig, error) {
+	d := DefaultSessionConfig()
+	s := cfg
+	var invalid bool
+
+	// Altitude PD
+	if !finite(s.Altitude.Kp) {
+		s.Altitude.Kp = d.Altitude.Kp
+		invalid = true
+	}
+	if !finite(s.Altitude.Kd) {
+		s.Altitude.Kd = d.Altitude.Kd
+		invalid = true
+	}
+	s.Altitude.Kp = clamp(s.Altitude.Kp, 0, 0.2)
+	s.Altitude.Kd = clamp(s.Altitude.Kd, 0, 1.0)
+
+	// Lateral
+	if !finite(s.Lateral.PosKp) {
+		s.Lateral.PosKp = d.Lateral.PosKp
+		invalid = true
+	}
+	if !finite(s.Lateral.MaxLateralSpeed) {
+		s.Lateral.MaxLateralSpeed = d.Lateral.MaxLateralSpeed
+		invalid = true
+	}
+	if !finite(s.Lateral.VelKp) {
+		s.Lateral.VelKp = d.Lateral.VelKp
+		invalid = true
+	}
+	if !finite(s.Lateral.MaxTilt) {
+		s.Lateral.MaxTilt = d.Lateral.MaxTilt
+		invalid = true
+	}
+	s.Lateral.PosKp = clamp(s.Lateral.PosKp, 0, 2.0)
+	s.Lateral.MaxLateralSpeed = clamp(s.Lateral.MaxLateralSpeed, 0, 100.0)
+	s.Lateral.VelKp = clamp(s.Lateral.VelKp, 0, 1.0)
+	s.Lateral.MaxTilt = clamp(s.Lateral.MaxTilt, 0, 0.6)
+
+	// Attitude
+	if !finite(s.Attitude.Kp) {
+		s.Attitude.Kp = d.Attitude.Kp
+		invalid = true
+	}
+	if !finite(s.Attitude.Kd) {
+		s.Attitude.Kd = d.Attitude.Kd
+		invalid = true
+	}
+	if !finite(s.Attitude.MaxGimbalAngle) {
+		s.Attitude.MaxGimbalAngle = d.Attitude.MaxGimbalAngle
+		invalid = true
+	}
+	s.Attitude.Kp = clamp(s.Attitude.Kp, 0, 10.0)
+	s.Attitude.Kd = clamp(s.Attitude.Kd, 0, 5.0)
+	s.Attitude.MaxGimbalAngle = clamp(s.Attitude.MaxGimbalAngle, 0, rocket.DefaultMaxGimbalAngle)
+
+	// Initial Conditions
+	if !finite(s.IC.X) {
+		s.IC.X = d.IC.X
+		invalid = true
+	}
+	if !finite(s.IC.Y) {
+		s.IC.Y = d.IC.Y
+		invalid = true
+	}
+	if !finite(s.IC.Vx) {
+		s.IC.Vx = d.IC.Vx
+		invalid = true
+	}
+	if !finite(s.IC.Vy) {
+		s.IC.Vy = d.IC.Vy
+		invalid = true
+	}
+	if !finite(s.IC.Angle) {
+		s.IC.Angle = d.IC.Angle
+		invalid = true
+	}
+	s.IC.X = clamp(s.IC.X, -1000, 1000)
+	s.IC.Y = clamp(s.IC.Y, 10, 5000)
+	s.IC.Vx = clamp(s.IC.Vx, -500, 500)
+	s.IC.Vy = clamp(s.IC.Vy, -500, 100)
+	s.IC.Angle = clamp(s.IC.Angle, -0.6, 0.6)
+
+	if invalid {
+		return s, fmt.Errorf("set config: wykryto niefinitywne liczby (NaN/Inf)")
+	}
+	return s, nil
+}
+
+// newRocket tworzy rakietę z przekazanymi warunkami początkowymi.
+func newRocket(ic InitialConditions) *rocket.Rocket {
+	pos := vec.Vec2{X: ic.X, Y: ic.Y}
+	vel := vec.Vec2{X: ic.Vx, Y: ic.Vy}
+	r := rocket.NewStarship(pos, vel)
+	r.Angle = ic.Angle
+	return r
 }
 
 // NewSession tworzy zapauzowaną sesję.
 func NewSession() *Session {
-	return &Session{r: newRocket()}
+	cfg := DefaultSessionConfig()
+	return &Session{
+		r:   newRocket(cfg.IC),
+		cfg: cfg,
+	}
 }
 
-// Start wznawia symulację, chyba że już się skończyła (caught/crashed).
+// resetUnlocked wraca do IC i czyści flagi końca lotu.
+// Wywołujący musi trzymać s.mu.
+func (s *Session) resetUnlocked() {
+	s.r = newRocket(s.cfg.IC)
+	s.t = 0
+	s.running = false
+	s.catching = false
+	s.hold = 0
+	s.caught = false
+	s.crashed = false
+}
+
+// Start wznawia symulację.
+// Po caught/crashed najpierw robi reset do IC, potem start —
+// żeby nie trzeba było klikać Reset + Start.
 func (s *Session) Start() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.caught && !s.crashed {
-		s.running = true
+	if s.caught || s.crashed {
+		s.resetUnlocked()
 	}
+	s.running = true
 }
 
 // Pause zatrzymuje symulację bez zmiany stanu rakiety.
@@ -55,13 +227,7 @@ func (s *Session) Pause() {
 func (s *Session) Reset() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.r = newRocket()
-	s.t = 0
-	s.running = false
-	s.catching = false
-	s.hold = 0
-	s.caught = false
-	s.crashed = false
+	s.resetUnlocked()
 }
 
 // State zwraca kopię stanu do wysłania do przeglądarki.
@@ -69,6 +235,33 @@ func (s *Session) State() StateMsg {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return Snapshot(s.r, s.t, s.catching, s.caught, s.crashed)
+}
+
+// Config zwraca aktualną konfigurację sesji.
+func (s *Session) Config() SessionConfig {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cfg
+}
+
+// SetConfig ustawia konfigurację sesji po walidacji i ograniczeniu zakresów.
+// Konfiguracja regulatorów działa od kolejnego Tick; IC działają od następnego Reset.
+func (s *Session) SetConfig(cfg SessionConfig) error {
+	safe, err := sanitizeSessionConfig(cfg)
+
+	s.mu.Lock()
+	s.cfg = safe
+	s.mu.Unlock()
+
+	return err
+}
+
+// ResetConfig przywraca parametry regulatorów i IC do wartości z DefaultSessionConfig.
+// Nie resetuje stanu lotu — do tego służy Reset() (albo resetSim przy WS).
+func (s *Session) ResetConfig() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cfg = DefaultSessionConfig()
 }
 
 // Tick wykonuje jeden krok symulacji o długości dt [s] i aktualizuje stan.
@@ -81,14 +274,15 @@ func (s *Session) Tick(dt float64) {
 	}
 
 	r := s.r
+	cfg := s.cfg
 	// Regulatory i Step działają aż do caught — także podczas zamykania ramion.
 	r.Throttle = control.AltitudeThrottle(
 		r.Pos.Y, r.Vel.Y, rocket.TowerHeight,
-		r.Mass(), r.MaxThrust, r.Angle, dt,
+		r.Mass(), r.MaxThrust, r.Angle, dt, cfg.Altitude,
 	)
-	desiredVx := control.LateralDesiredVx(r.Pos.X)
-	r.AngleCmd = control.LateralAngleFromVx(r.Vel.X, desiredVx)
-	r.GimbalCmd = control.AttitudeGimbal(r.Angle, r.AngleCmd, r.AngularVel)
+	desiredVx := control.LateralDesiredVx(r.Pos.X, cfg.Lateral)
+	r.AngleCmd = control.LateralAngleFromVx(r.Vel.X, desiredVx, cfg.Lateral)
+	r.GimbalCmd = control.AttitudeGimbal(r.Angle, r.AngleCmd, r.AngularVel, cfg.Attitude)
 	r.Step(dt)
 	s.t += dt
 

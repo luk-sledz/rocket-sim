@@ -3,7 +3,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 
 
-const log = document.getElementById("log");
+const liveBar = document.getElementById("live-bar");
 const statusEl = document.getElementById("status");
 
 // ---------- scena, kamera, renderer ----------
@@ -17,6 +17,10 @@ camera.position.set(0, 100, 400);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setSize(window.innerWidth, window.innerHeight);
+// WebGL canvas na całe okno — musi być POD panelem (Firefox bywa czuły na kolejność warstw).
+renderer.domElement.style.position = "fixed";
+renderer.domElement.style.inset = "0";
+renderer.domElement.style.zIndex = "0";
 document.body.appendChild(renderer.domElement);
 
 // Obracanie/zoom myszką wokół punktu, na który patrzy kamera (target).
@@ -368,28 +372,841 @@ new GLTFLoader().load(
   (err) => console.error("starship.glb:", err)
 );
 
-// ---------- stan z serwera ----------
+// ---------- panel UI: stan widoczności i dane z serwera ----------
+// uiState trzyma wybory panelu. Wykresy/parametry dojdą w kolejnych krokach.
+// fmtNum formatuje liczbę ze znakiem i stałą szerokością (spacje z lewej).
+// width = łączna liczba znaków wraz ze znakiem i częścią ułamkową.
+function fmtNum(v, decimals, width) {
+  const body = Math.abs(v).toFixed(decimals);
+  const signed = (v < 0 ? "-" : " ") + body;
+  return signed.padStart(width, " ");
+}
+
+// LIVE_FIELDS: label = lista checkboxów; fmt = krótki symbol na pasku (stała szerokość).
+const LIVE_FIELDS = [
+  { key: "t", label: "Czas (t)", width: 12, fmt: (s) => `t =${fmtNum(s.t, 1, 6)} s` },
+  { key: "x", label: "Pozycja X", width: 14, fmt: (s) => `X =${fmtNum(s.x, 1, 8)} m` },
+  { key: "y", label: "Wysokość Y", width: 14, fmt: (s) => `Y =${fmtNum(s.y, 1, 8)} m` },
+  { key: "vx", label: "Prędkość Vx", width: 17, fmt: (s) => `Vx =${fmtNum(s.vx, 1, 7)} m/s` },
+  { key: "vy", label: "Prędkość Vy", width: 17, fmt: (s) => `Vy =${fmtNum(s.vy, 1, 7)} m/s` },
+  { key: "speed", label: "Prędkość |V|", width: 18, fmt: (s) => `|V| =${fmtNum(s.speed, 1, 7)} m/s` },
+  { key: "angle", label: "Pochylenie θ", width: 15, fmt: (s) => `θ =${fmtNum(s.angle, 3, 7)} rad` },
+  { key: "angularVel", label: "Prędkość kątowa ω", width: 17, fmt: (s) => `ω =${fmtNum(s.angularVel, 3, 7)} rad/s` },
+  { key: "gimbal", label: "Gimbal δg", width: 16, fmt: (s) => `δg =${fmtNum(s.gimbal, 3, 7)} rad` },
+  { key: "throttle", label: "Przepustnica", width: 14, fmt: (s) => `thr =${fmtNum(s.throttle * 100, 0, 4)} %` },
+  { key: "fuel", label: "Paliwo", width: 16, fmt: (s) => `m_f =${fmtNum(s.fuel, 0, 6)} kg` },
+  { key: "fd", label: "Opór Fd", width: 14, fmt: (s) => `Fd =${fmtNum(s.fd, 0, 7)} N` },
+  { key: "fl", label: "Nośna Fl", width: 14, fmt: (s) => `Fl =${fmtNum(s.fl, 0, 7)} N` },
+  { key: "cd", label: "Wsp. oporu Cd", width: 11, fmt: (s) => `Cd =${fmtNum(s.cd, 2, 6)}` },
+  { key: "cl", label: "Wsp. nośnej Cl", width: 11, fmt: (s) => `Cl =${fmtNum(s.cl, 2, 6)}` },
+];
+
+// Domyślnie włączone: kinematyka + sterowanie + paliwo (bez Cd/Cl/Fd/Fl).
+const DEFAULT_LIVE = new Set([
+  "t", "x", "y", "vx", "vy", "angle", "gimbal", "throttle", "fuel",
+]);
+
+const uiState = {
+  live: Object.fromEntries(LIVE_FIELDS.map((f) => [f.key, DEFAULT_LIVE.has(f.key)])),
+  // enabled: które presety są widoczne; custom dojdzie w następnym kroku
+  charts: {
+    vertical: true,
+    lateral: false,
+    attitude: true,
+    aero: false,
+    traj: true,
+    // zoom[id]: >1 przybliża, 1 = Auto (dopasuj do danych)
+    zoom: {},
+    // customs: lista własnych wykresów { id, x, y, zoom }
+    customs: [],
+  },
+  params: null, // wypełniane poniżej (DEFAULT_PARAMS)
+};
+
+const liveFieldsEl = document.getElementById("live-fields");
+for (const f of LIVE_FIELDS) {
+  const lab = document.createElement("label");
+  const cb = document.createElement("input");
+  cb.type = "checkbox";
+  cb.checked = uiState.live[f.key];
+  cb.dataset.key = f.key;
+  cb.addEventListener("change", () => {
+    uiState.live[f.key] = cb.checked;
+    if (latest) updateHud(latest);
+  });
+  lab.append(cb, document.createTextNode(f.label));
+  liveFieldsEl.appendChild(lab);
+}
+
 let latest = null;
 
+// updateHud rysuje zaznaczone kanały w #live-bar jako komórki stałej szerokości.
 function updateHud(s) {
-  log.textContent =
-    `t=${s.t.toFixed(1)} s\n` +
-    `x=${s.x.toFixed(1)}  y=${s.y.toFixed(1)} m\n` +
-    `vx=${s.vx.toFixed(1)}  vy=${s.vy.toFixed(1)} m/s\n` +
-    `kąt=${s.angle.toFixed(3)}  gimbal=${s.gimbal.toFixed(3)} rad\n` +
-    `ciąg=${(s.throttle * 100).toFixed(0)}%  paliwo=${s.fuel.toFixed(0)} kg\n` +
-    `aero=${s.aero.toFixed(0)} N`;
+  liveBar.replaceChildren();
+  let first = true;
+  for (const f of LIVE_FIELDS) {
+    if (!uiState.live[f.key]) continue;
+    if (!first) {
+      const sep = document.createElement("span");
+      sep.className = "live-sep";
+      sep.textContent = "·";
+      liveBar.appendChild(sep);
+    }
+    first = false;
+    const cell = document.createElement("span");
+    cell.className = "live-ch";
+    cell.style.setProperty("--w", `${f.width}ch`);
+    cell.textContent = f.fmt(s);
+    liveBar.appendChild(cell);
+  }
+  if (first) {
+    const empty = document.createElement("span");
+    empty.className = "live-empty";
+    empty.textContent = "Brak wybranych kanałów telemetrii";
+    liveBar.appendChild(empty);
+  }
 
   if (s.catching && !s.caught) {
-    statusEl.textContent = "ŁAPANIE…";
+    statusEl.textContent = "CHWYT W TOKU";
   } else if (s.caught) {
-    statusEl.textContent = "ZŁAPANA";
+    statusEl.textContent = "CATCH SUCCESS";
   } else if (s.crashed) {
-    statusEl.textContent = "ROZBITA";
+    statusEl.textContent = "IMPACT";
   } else {
     statusEl.textContent = "";
   }
 }
+
+// ---------- wykresy: ring buffer + canvas (bez bibliotek) ----------
+const CHART_WINDOW = 90; // s — ile historii trzymamy
+const CHART_KEYS = [
+  "t", "x", "y", "vx", "vy", "speed",
+  "angle", "angularVel", "gimbal", "throttle",
+  "fd", "fl", "cd", "cl",
+];
+
+// chartStore: próbki z WS; przy spadku t (Reset/Start po końcu) czyścimy bufor.
+// Nie dokładamy punktów gdy t stoi (pauza) — inaczej degeneruje oś czasu.
+const chartStore = {
+  samples: [],
+  lastT: null,
+  push(s) {
+    if (this.lastT !== null && s.t + 1e-6 < this.lastT) this.clear();
+    if (this.lastT !== null && Math.abs(s.t - this.lastT) < 1e-9) return;
+    this.lastT = s.t;
+    const row = {};
+    for (const k of CHART_KEYS) {
+      const v = s[k];
+      row[k] = typeof v === "number" && Number.isFinite(v) ? v : 0;
+    }
+    this.samples.push(row);
+    const tMin = s.t - CHART_WINDOW;
+    while (this.samples.length && this.samples[0].t < tMin) this.samples.shift();
+  },
+  clear() {
+    this.samples = [];
+    this.lastT = null;
+  },
+};
+
+const CHART_COLORS = ["#5b9fd4", "#e0a35b", "#7dcd7a", "#d67b9a"];
+
+// Presety: serie vs czas albo trajektoria X–Y.
+const CHART_PRESETS = [
+  {
+    id: "vertical",
+    title: "Pionowy",
+    series: [
+      { key: "y", label: "Wysokość Y [m]" },
+      { key: "vy", label: "Prędkość Vy [m/s]" },
+      { key: "throttle", label: "Przepustnica [-]" },
+    ],
+  },
+  {
+    id: "lateral",
+    title: "Boczny",
+    series: [
+      { key: "x", label: "Pozycja X [m]" },
+      { key: "vx", label: "Prędkość Vx [m/s]" },
+    ],
+  },
+  {
+    id: "attitude",
+    title: "Pochylenie / TVC",
+    // Stock: θ + δg; ω dostępne we własnym Y(X) / telemetrii.
+    series: [
+      { key: "angle", label: "Pochylenie θ [rad]" },
+      { key: "gimbal", label: "Gimbal δg [rad]" },
+    ],
+  },
+  {
+    id: "aero",
+    title: "Aerodynamika",
+    series: [
+      { key: "fd", label: "Opór Fd [N]" },
+      { key: "fl", label: "Nośna Fl [N]" },
+    ],
+  },
+  {
+    id: "traj",
+    title: "Trajektoria X–Y",
+    xy: {
+      x: "x",
+      y: "y",
+      xlabel: "Pozycja X [m]",
+      ylabel: "Wysokość Y [m]",
+      equalAspect: true,
+    },
+  },
+];
+
+// Sygnały dostępne w kreatorze własnego wykresu Y(X).
+const SIGNAL_OPTIONS = [
+  { key: "t", label: "Czas t [s]" },
+  { key: "x", label: "Pozycja X [m]" },
+  { key: "y", label: "Wysokość Y [m]" },
+  { key: "vx", label: "Prędkość Vx [m/s]" },
+  { key: "vy", label: "Prędkość Vy [m/s]" },
+  { key: "speed", label: "Prędkość |V| [m/s]" },
+  { key: "angle", label: "Pochylenie θ [rad]" },
+  { key: "angularVel", label: "Prędkość kątowa ω [rad/s]" },
+  { key: "gimbal", label: "Gimbal δg [rad]" },
+  { key: "throttle", label: "Przepustnica [-]" },
+  { key: "fd", label: "Opór Fd [N]" },
+  { key: "fl", label: "Nośna Fl [N]" },
+  { key: "cd", label: "Wsp. oporu Cd [-]" },
+  { key: "cl", label: "Wsp. nośnej Cl [-]" },
+];
+
+function signalLabel(key) {
+  return SIGNAL_OPTIONS.find((o) => o.key === key)?.label ?? key;
+}
+
+const ZOOM_STEP = Math.SQRT2;
+const ZOOM_MIN = 0.25;
+const ZOOM_MAX = 16;
+
+// getPresetZoom zwraca współczynnik skali presetu (1 = Auto).
+function getPresetZoom(id) {
+  return uiState.charts.zoom[id] ?? 1;
+}
+
+// setPresetZoom ustawia skalę presetu i odświeża wykresy.
+function setPresetZoom(id, z) {
+  uiState.charts.zoom[id] = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z));
+  drawCharts();
+}
+
+// applyZoom zwęża/poszerza [lo,hi] wokół środka; zoom>1 = przybliżenie.
+function applyZoom(lo, hi, zoom) {
+  const z = zoom > 0 ? zoom : 1;
+  const c = (lo + hi) / 2;
+  const half = (hi - lo) / 2 / z;
+  return [c - half, c + half];
+}
+
+// makeScaleControls buduje pasek − / Auto / +; getZoom/setZoom czytają i zapisują skalę.
+function makeScaleControls(getZoom, setZoom) {
+  const bar = document.createElement("div");
+  bar.className = "chart-scale";
+  const btnMinus = document.createElement("button");
+  btnMinus.type = "button";
+  btnMinus.textContent = "−";
+  btnMinus.title = "Oddal";
+  const btnAuto = document.createElement("button");
+  btnAuto.type = "button";
+  btnAuto.textContent = "Auto";
+  btnAuto.title = "Dopasuj do danych";
+  const btnPlus = document.createElement("button");
+  btnPlus.type = "button";
+  btnPlus.textContent = "+";
+  btnPlus.title = "Przybliż";
+  const label = document.createElement("span");
+  label.className = "chart-scale-val";
+
+  // syncLabel odświeża napis mnożnika skali (1× = Auto).
+  function syncLabel() {
+    const z = getZoom();
+    label.textContent = z === 1 ? "1×" : `${z < 1 ? z.toFixed(2) : z.toFixed(1)}×`;
+  }
+  btnMinus.addEventListener("click", () => {
+    setZoom(getZoom() / ZOOM_STEP);
+    syncLabel();
+  });
+  btnPlus.addEventListener("click", () => {
+    setZoom(getZoom() * ZOOM_STEP);
+    syncLabel();
+  });
+  btnAuto.addEventListener("click", () => {
+    setZoom(1);
+    syncLabel();
+  });
+  bar.append(btnMinus, btnAuto, btnPlus, label);
+  syncLabel();
+  return { bar, syncLabel };
+}
+
+const chartsRoot = document.getElementById("charts-root");
+const chartBlocks = {};
+const customBlocks = new Map(); // id → { block, canvas, legend, selX, selY, warn, syncZoom }
+const MAX_CUSTOM_CHARTS = 6;
+let customIdSeq = 1;
+
+const customListEl = document.createElement("div");
+customListEl.id = "custom-charts-list";
+
+{
+  const toggles = document.createElement("div");
+  toggles.className = "chart-toggles";
+  for (const p of CHART_PRESETS) {
+    const lab = document.createElement("label");
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = !!uiState.charts[p.id];
+    cb.addEventListener("change", () => {
+      uiState.charts[p.id] = cb.checked;
+      syncChartVisibility();
+      drawCharts();
+    });
+    lab.append(cb, document.createTextNode(p.title));
+    toggles.appendChild(lab);
+  }
+  chartsRoot.appendChild(toggles);
+
+  for (const p of CHART_PRESETS) {
+    const block = document.createElement("div");
+    block.className = "chart-block";
+    block.dataset.id = p.id;
+
+    const head = document.createElement("div");
+    head.className = "chart-head";
+    const h = document.createElement("h4");
+    h.textContent = p.title;
+    const scale = makeScaleControls(
+      () => getPresetZoom(p.id),
+      (z) => setPresetZoom(p.id, z),
+    );
+    head.append(h, scale.bar);
+
+    const canvas = document.createElement("canvas");
+    canvas.width = 360;
+    canvas.height = 180;
+    const legend = document.createElement("div");
+    legend.className = "chart-legend";
+    if (p.series) {
+      p.series.forEach((ser, i) => {
+        const span = document.createElement("span");
+        span.style.setProperty("--swatch", CHART_COLORS[i % CHART_COLORS.length]);
+        span.textContent = ser.label;
+        legend.appendChild(span);
+      });
+    } else {
+      const span = document.createElement("span");
+      span.style.setProperty("--swatch", CHART_COLORS[0]);
+      span.textContent = `${p.xy.xlabel} → ${p.xy.ylabel}`;
+      legend.appendChild(span);
+    }
+    block.append(head, canvas, legend);
+    chartsRoot.appendChild(block);
+    chartBlocks[p.id] = { block, canvas, preset: p, legend, syncZoom: scale.syncLabel };
+  }
+
+  chartsRoot.appendChild(customListEl);
+
+  const addBtn = document.createElement("button");
+  addBtn.id = "btn-add-custom";
+  addBtn.type = "button";
+  addBtn.textContent = "Dodaj wykres Y(X)";
+  addBtn.onclick = () => addCustomChart();
+  chartsRoot.appendChild(addBtn);
+
+  const clearBtn = document.createElement("button");
+  clearBtn.id = "btn-clear-charts";
+  clearBtn.type = "button";
+  clearBtn.textContent = "Wyczyść bufor";
+  clearBtn.onclick = () => {
+    chartStore.clear();
+    drawCharts();
+  };
+  chartsRoot.appendChild(clearBtn);
+}
+
+// fillSignalSelect wypełnia <select> listą SIGNAL_OPTIONS.
+function fillSignalSelect(sel, value) {
+  sel.innerHTML = "";
+  for (const opt of SIGNAL_OPTIONS) {
+    const o = document.createElement("option");
+    o.value = opt.key;
+    o.textContent = opt.label;
+    sel.appendChild(o);
+  }
+  sel.value = value;
+}
+
+// addCustomChart dodaje nowy blok Y(X); max MAX_CUSTOM_CHARTS.
+function addCustomChart(xKey = "t", yKey = "cl") {
+  if (uiState.charts.customs.length >= MAX_CUSTOM_CHARTS) return;
+
+  const id = "c" + customIdSeq++;
+  const entry = { id, x: xKey, y: yKey, zoom: 1 };
+  uiState.charts.customs.push(entry);
+
+  const block = document.createElement("div");
+  block.className = "chart-block";
+  block.dataset.id = id;
+
+  const head = document.createElement("div");
+  head.className = "chart-head";
+  const h = document.createElement("h4");
+  h.textContent = "Wykres własny Y(X)";
+  const scale = makeScaleControls(
+    () => entry.zoom ?? 1,
+    (z) => {
+      entry.zoom = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z));
+      drawCharts();
+    },
+  );
+  head.append(h, scale.bar);
+
+  const builder = document.createElement("div");
+  builder.className = "chart-custom-builder";
+  const selX = document.createElement("select");
+  const selY = document.createElement("select");
+  fillSignalSelect(selX, xKey);
+  fillSignalSelect(selY, yKey);
+
+  const warn = document.createElement("p");
+  warn.className = "warn";
+  warn.hidden = xKey !== yKey;
+  warn.textContent = "Osie X i Y muszą wskazywać różne sygnały.";
+
+  const removeBtn = document.createElement("button");
+  removeBtn.type = "button";
+  removeBtn.className = "btn-remove";
+  removeBtn.textContent = "Usuń";
+  removeBtn.onclick = () => removeCustomChart(id);
+
+  function onChange() {
+    entry.x = selX.value;
+    entry.y = selY.value;
+    warn.hidden = entry.x !== entry.y;
+    drawCharts();
+  }
+  selX.addEventListener("change", onChange);
+  selY.addEventListener("change", onChange);
+
+  builder.append(
+    document.createTextNode("X:"),
+    selX,
+    document.createTextNode("Y:"),
+    selY,
+    removeBtn,
+    warn,
+  );
+
+  const canvas = document.createElement("canvas");
+  canvas.width = 360;
+  canvas.height = 180;
+  const legend = document.createElement("div");
+  legend.className = "chart-legend";
+  const span = document.createElement("span");
+  span.style.setProperty("--swatch", CHART_COLORS[0]);
+  span.textContent = `${signalLabel(xKey)} → ${signalLabel(yKey)}`;
+  legend.appendChild(span);
+
+  block.append(head, builder, canvas, legend);
+  customListEl.appendChild(block);
+  customBlocks.set(id, { block, canvas, legend, selX, selY, warn, syncZoom: scale.syncLabel });
+  syncAddButton();
+  drawCharts();
+}
+
+// removeCustomChart usuwa własny wykres po id.
+function removeCustomChart(id) {
+  uiState.charts.customs = uiState.charts.customs.filter((c) => c.id !== id);
+  const ui = customBlocks.get(id);
+  if (ui) {
+    ui.block.remove();
+    customBlocks.delete(id);
+  }
+  syncAddButton();
+  drawCharts();
+}
+
+function syncAddButton() {
+  const btn = document.getElementById("btn-add-custom");
+  if (!btn) return;
+  const full = uiState.charts.customs.length >= MAX_CUSTOM_CHARTS;
+  btn.disabled = full;
+  btn.textContent = full
+    ? `Limit wykresów własnych (${MAX_CUSTOM_CHARTS})`
+    : "Dodaj wykres Y(X)";
+}
+
+function syncChartVisibility() {
+  for (const p of CHART_PRESETS) {
+    chartBlocks[p.id].block.style.display = uiState.charts[p.id] ? "" : "none";
+  }
+}
+syncChartVisibility();
+syncAddButton();
+
+// mapRange liniowo mapuje v z [a0,a1] na [b0,b1].
+function mapRange(v, a0, a1, b0, b1) {
+  if (a1 === a0) return (b0 + b1) / 2;
+  return b0 + ((v - a0) / (a1 - a0)) * (b1 - b0);
+}
+
+// niceTicks dobiera „okrągłe” wartości podziałki między lo a hi.
+function niceTicks(lo, hi, n = 4) {
+  if (!Number.isFinite(lo) || !Number.isFinite(hi) || hi === lo) {
+    return [lo, hi];
+  }
+  const span = hi - lo;
+  const step0 = span / Math.max(n, 1);
+  const pow = Math.pow(10, Math.floor(Math.log10(Math.abs(step0))));
+  const err = step0 / pow;
+  let step;
+  if (err <= 1.5) step = 1 * pow;
+  else if (err <= 3) step = 2 * pow;
+  else if (err <= 7) step = 5 * pow;
+  else step = 10 * pow;
+
+  const start = Math.ceil(lo / step) * step;
+  const ticks = [];
+  for (let v = start; v <= hi + step * 0.5; v += step) {
+    ticks.push(v);
+    if (ticks.length > 12) break;
+  }
+  return ticks.length ? ticks : [lo, hi];
+}
+
+// formatTick skraca etykiety osi (np. 1250 → 1.3k, 0.123 → 0.12).
+function formatTick(v) {
+  const a = Math.abs(v);
+  if (a >= 1e6) return (v / 1e6).toFixed(1) + "M";
+  if (a >= 1000) return (v / 1000).toFixed(1) + "k";
+  if (a >= 10) return v.toFixed(0);
+  if (a >= 1) return v.toFixed(1);
+  if (a >= 0.01) return v.toFixed(2);
+  return v.toFixed(3);
+}
+
+// fitCanvas ustawia bufor canvas pod CSS i DPR (ostre linie w Firefox/HiDPI).
+function fitCanvas(canvas) {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const cssW = Math.max(1, Math.floor(canvas.clientWidth || 360));
+  const cssH = Math.max(1, Math.floor(canvas.clientHeight || 180));
+  const w = Math.floor(cssW * dpr);
+  const h = Math.floor(cssH * dpr);
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w;
+    canvas.height = h;
+  }
+  return { ctx: canvas.getContext("2d"), w, h, dpr };
+}
+
+// seriesRange zwraca [min,max] jednej serii (z małym marginesem).
+function seriesRange(samples, key) {
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const s of samples) {
+    const v = s[key];
+    if (v < lo) lo = v;
+    if (v > hi) hi = v;
+  }
+  if (!Number.isFinite(lo) || !Number.isFinite(hi)) return [-1, 1];
+  if (hi === lo) {
+    lo -= 1;
+    hi += 1;
+  }
+  const pad = (hi - lo) * 0.08;
+  return [lo - pad, hi + pad];
+}
+
+// drawTimeSeries: osie z podziałką; każda seria ma własną skalę Y.
+// Lewa oś = 1. seria, prawa = 2. (jeśli jest); dalsze tylko w legendzie.
+// zoom>1 przybliża względem środka zakresu każdej serii.
+function drawTimeSeries(canvas, samples, series, zoom = 1) {
+  const { ctx, w, h, dpr } = fitCanvas(canvas);
+  const pad = { l: 48 * dpr, r: series.length > 1 ? 48 * dpr : 12 * dpr, t: 12 * dpr, b: 28 * dpr };
+  const fs = Math.max(10, 11 * dpr);
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = "rgba(0,0,0,0.35)";
+  ctx.fillRect(0, 0, w, h);
+  if (samples.length < 2) {
+    ctx.fillStyle = "rgba(255,255,255,0.45)";
+    ctx.font = `${fs}px sans-serif`;
+    ctx.fillText("Brak danych — uruchom symulację", pad.l, h / 2);
+    return;
+  }
+
+  const t0 = samples[0].t;
+  const t1 = samples[samples.length - 1].t;
+  const ranges = series.map((ser) => {
+    const [lo, hi] = seriesRange(samples, ser.key);
+    return applyZoom(lo, hi, zoom);
+  });
+
+  // Ramka obszaru wykresu
+  ctx.strokeStyle = "rgba(255,255,255,0.25)";
+  ctx.lineWidth = Math.max(1, dpr);
+  ctx.strokeRect(pad.l, pad.t, w - pad.l - pad.r, h - pad.t - pad.b);
+
+  // Podziałka czasu (oś X)
+  const tTicks = niceTicks(t0, t1, 4);
+  ctx.font = `${fs}px sans-serif`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "top";
+  for (const tv of tTicks) {
+    const x = mapRange(tv, t0, t1, pad.l, w - pad.r);
+    ctx.strokeStyle = "rgba(255,255,255,0.12)";
+    ctx.beginPath();
+    ctx.moveTo(x, pad.t);
+    ctx.lineTo(x, h - pad.b);
+    ctx.stroke();
+    ctx.strokeStyle = "rgba(255,255,255,0.45)";
+    ctx.beginPath();
+    ctx.moveTo(x, h - pad.b);
+    ctx.lineTo(x, h - pad.b + 4 * dpr);
+    ctx.stroke();
+    ctx.fillStyle = "rgba(255,255,255,0.65)";
+    ctx.fillText(formatTick(tv) + "s", x, h - pad.b + 6 * dpr);
+  }
+
+  // Podziałka Y: lewa (seria 0) i opcjonalnie prawa (seria 1)
+  const axisSpecs = [
+    { idx: 0, side: "left" },
+    ...(series.length > 1 ? [{ idx: 1, side: "right" }] : []),
+  ];
+  for (const ax of axisSpecs) {
+    const [yMin, yMax] = ranges[ax.idx];
+    const ticks = niceTicks(yMin, yMax, 4);
+    const color = CHART_COLORS[ax.idx % CHART_COLORS.length];
+    ctx.fillStyle = color;
+    ctx.strokeStyle = color;
+    ctx.textBaseline = "middle";
+    ctx.textAlign = ax.side === "left" ? "right" : "left";
+    for (const yv of ticks) {
+      const y = mapRange(yv, yMin, yMax, h - pad.b, pad.t);
+      ctx.globalAlpha = 0.15;
+      ctx.beginPath();
+      ctx.moveTo(pad.l, y);
+      ctx.lineTo(w - pad.r, y);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      ctx.beginPath();
+      if (ax.side === "left") {
+        ctx.moveTo(pad.l - 4 * dpr, y);
+        ctx.lineTo(pad.l, y);
+        ctx.fillText(formatTick(yv), pad.l - 6 * dpr, y);
+      } else {
+        ctx.moveTo(w - pad.r, y);
+        ctx.lineTo(w - pad.r + 4 * dpr, y);
+        ctx.fillText(formatTick(yv), w - pad.r + 6 * dpr, y);
+      }
+      ctx.stroke();
+    }
+  }
+
+  // Serie
+  series.forEach((ser, i) => {
+    const [yMin, yMax] = ranges[i];
+    ctx.strokeStyle = CHART_COLORS[i % CHART_COLORS.length];
+    ctx.lineWidth = Math.max(2, 2.2 * dpr);
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    let started = false;
+    for (const s of samples) {
+      const x = mapRange(s.t, t0, t1, pad.l, w - pad.r);
+      const y = mapRange(s[ser.key], yMin, yMax, h - pad.b, pad.t);
+      if (!started) {
+        ctx.moveTo(x, y);
+        started = true;
+      } else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  });
+}
+
+// drawXY rysuje przebieg Y(X) z podziałką.
+// equalAspect=true (trajektoria): wspólna skala metrów; false: osobne skale osi.
+// zoom>1 przybliża względem środka zakresu.
+function drawXY(canvas, samples, xy, opts = {}) {
+  const equalAspect = !!opts.equalAspect;
+  const zoom = opts.zoom ?? 1;
+  const { ctx, w, h, dpr } = fitCanvas(canvas);
+  const pad = { l: 48 * dpr, r: 12 * dpr, t: 12 * dpr, b: 28 * dpr };
+  const fs = Math.max(10, 11 * dpr);
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = "rgba(0,0,0,0.35)";
+  ctx.fillRect(0, 0, w, h);
+  if (samples.length < 2) {
+    ctx.fillStyle = "rgba(255,255,255,0.45)";
+    ctx.font = `${fs}px sans-serif`;
+    ctx.fillText("Brak danych — uruchom symulację", pad.l, h / 2);
+    return;
+  }
+
+  let xMin = Infinity, xMax = -Infinity, yMin = Infinity, yMax = -Infinity;
+  for (const s of samples) {
+    const xv = s[xy.x], yv = s[xy.y];
+    if (xv < xMin) xMin = xv;
+    if (xv > xMax) xMax = xv;
+    if (yv < yMin) yMin = yv;
+    if (yv > yMax) yMax = yv;
+  }
+  if (xMax === xMin) { xMin -= 1; xMax += 1; }
+  if (yMax === yMin) { yMin -= 1; yMax += 1; }
+
+  if (equalAspect) {
+    // Trajektoria w metrach: kwadratowa skala (bez zniekształcenia toru).
+    const cx = (xMin + xMax) / 2;
+    const cy = (yMin + yMax) / 2;
+    let span = Math.max(xMax - xMin, yMax - yMin) * 0.55;
+    if (span < 1) span = 1;
+    xMin = cx - span; xMax = cx + span;
+    yMin = cy - span; yMax = cy + span;
+  } else {
+    // Własny Y(X): niezależne skale + margines (jak serie czasowe).
+    const xPad = (xMax - xMin) * 0.08;
+    const yPad = (yMax - yMin) * 0.08;
+    xMin -= xPad; xMax += xPad;
+    yMin -= yPad; yMax += yPad;
+  }
+  [xMin, xMax] = applyZoom(xMin, xMax, zoom);
+  [yMin, yMax] = applyZoom(yMin, yMax, zoom);
+
+  ctx.strokeStyle = "rgba(255,255,255,0.25)";
+  ctx.lineWidth = Math.max(1, dpr);
+  ctx.strokeRect(pad.l, pad.t, w - pad.l - pad.r, h - pad.t - pad.b);
+
+  ctx.font = `${fs}px sans-serif`;
+  // oś X
+  ctx.textAlign = "center";
+  ctx.textBaseline = "top";
+  for (const xv of niceTicks(xMin, xMax, 4)) {
+    const x = mapRange(xv, xMin, xMax, pad.l, w - pad.r);
+    ctx.strokeStyle = "rgba(255,255,255,0.1)";
+    ctx.beginPath();
+    ctx.moveTo(x, pad.t);
+    ctx.lineTo(x, h - pad.b);
+    ctx.stroke();
+    ctx.fillStyle = "rgba(255,255,255,0.65)";
+    ctx.fillText(formatTick(xv), x, h - pad.b + 6 * dpr);
+  }
+  // oś Y
+  ctx.textAlign = "right";
+  ctx.textBaseline = "middle";
+  for (const yv of niceTicks(yMin, yMax, 4)) {
+    const y = mapRange(yv, yMin, yMax, h - pad.b, pad.t);
+    ctx.strokeStyle = "rgba(255,255,255,0.1)";
+    ctx.beginPath();
+    ctx.moveTo(pad.l, y);
+    ctx.lineTo(w - pad.r, y);
+    ctx.stroke();
+    ctx.fillStyle = "rgba(255,255,255,0.65)";
+    ctx.fillText(formatTick(yv), pad.l - 6 * dpr, y);
+  }
+
+  if (xMin < 0 && xMax > 0) {
+    const zx = mapRange(0, xMin, xMax, pad.l, w - pad.r);
+    ctx.strokeStyle = "rgba(255,255,255,0.4)";
+    ctx.setLineDash([4 * dpr, 4 * dpr]);
+    ctx.beginPath();
+    ctx.moveTo(zx, pad.t);
+    ctx.lineTo(zx, h - pad.b);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  ctx.strokeStyle = CHART_COLORS[0];
+  ctx.lineWidth = Math.max(2, 2.2 * dpr);
+  ctx.lineJoin = "round";
+  ctx.beginPath();
+  let started = false;
+  for (const s of samples) {
+    const x = mapRange(s[xy.x], xMin, xMax, pad.l, w - pad.r);
+    const y = mapRange(s[xy.y], yMin, yMax, h - pad.b, pad.t);
+    if (!started) { ctx.moveTo(x, y); started = true; }
+    else ctx.lineTo(x, y);
+  }
+  ctx.stroke();
+
+  const last = samples[samples.length - 1];
+  const lx = mapRange(last[xy.x], xMin, xMax, pad.l, w - pad.r);
+  const ly = mapRange(last[xy.y], yMin, yMax, h - pad.b, pad.t);
+  ctx.fillStyle = "#fff";
+  ctx.beginPath();
+  ctx.arc(lx, ly, Math.max(3, 3.5 * dpr), 0, Math.PI * 2);
+  ctx.fill();
+}
+
+// drawCharts odświeża włączone wykresy w prawym panelu (presety + custom).
+function drawCharts() {
+  const samples = chartStore.samples;
+  for (const p of CHART_PRESETS) {
+    if (!uiState.charts[p.id]) continue;
+    const block = chartBlocks[p.id];
+    const { canvas, legend, syncZoom } = block;
+    const zoom = getPresetZoom(p.id);
+    if (syncZoom) syncZoom();
+    // Legenda: aktualny zakres skali przy każdej serii
+    if (p.series && samples.length >= 2) {
+      [...legend.querySelectorAll("span")].forEach((span, i) => {
+        const ser = p.series[i];
+        if (!ser) return;
+        const [lo0, hi0] = seriesRange(samples, ser.key);
+        const [lo, hi] = applyZoom(lo0, hi0, zoom);
+        span.style.setProperty("--swatch", CHART_COLORS[i % CHART_COLORS.length]);
+        span.textContent = `${ser.label}: ${formatTick(lo)}…${formatTick(hi)}`;
+      });
+    }
+    if (p.xy) {
+      drawXY(canvas, samples, p.xy, {
+        equalAspect: p.xy.equalAspect !== false,
+        zoom,
+      });
+    } else {
+      drawTimeSeries(canvas, samples, p.series, zoom);
+    }
+  }
+
+  // Własne Y(X): każdy wpis z uiState.charts.customs.
+  for (const entry of uiState.charts.customs) {
+    const ui = customBlocks.get(entry.id);
+    if (!ui) continue;
+    const { canvas, legend, syncZoom } = ui;
+    if (syncZoom) syncZoom();
+    const span = legend.querySelector("span");
+    if (span) {
+      span.style.setProperty("--swatch", CHART_COLORS[0]);
+      span.textContent = `${signalLabel(entry.x)} → ${signalLabel(entry.y)}`;
+    }
+    if (entry.x === entry.y) {
+      const { ctx, w, h, dpr } = fitCanvas(canvas);
+      ctx.clearRect(0, 0, w, h);
+      ctx.fillStyle = "rgba(0,0,0,0.35)";
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = "rgba(224,163,91,0.9)";
+      ctx.font = `${Math.max(10, 11 * dpr)}px sans-serif`;
+      ctx.fillText("Osie X i Y muszą być różne", 12 * dpr, h / 2);
+      continue;
+    }
+    drawXY(canvas, samples, {
+      x: entry.x,
+      y: entry.y,
+      xlabel: signalLabel(entry.x),
+      ylabel: signalLabel(entry.y),
+    }, {
+      equalAspect: false,
+      zoom: entry.zoom ?? 1,
+    });
+  }
+}
+
+window.addEventListener("resize", () => drawCharts());
 
 // Kamera podąża za rakietą: przesuwamy target i kamerę o tę samą różnicę,
 // więc OrbitControls zachowuje Twój kąt i odległość.
@@ -437,30 +1254,227 @@ window.addEventListener("resize", () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
+// ---------- Konfiguracja: suwaki gains + IC (Zastosuj / Przywróć domyślne przez WS) ----------
+// DEFAULT_PARAMS musi być zgodne z server.DefaultSessionConfig() w Go.
+const DEFAULT_PARAMS = {
+  altitude: { kp: 0.02, kd: 0.08 },
+  lateral: { posKp: 0.25, maxLateralSpeed: 25, velKp: 0.08, maxTilt: 0.15 },
+  attitude: { kp: 1.5, kd: 0.4, maxGimbalAngle: 0.2 },
+  ic: { x: -100, y: 1000, vx: 0, vy: -100, angle: 0 },
+};
+
+// PARAM_SECTIONS: dwa zamykane foldy — Regulatory (gains) i Warunki początkowe (IC).
+// Zakresy suwaków jak sanitizeSessionConfig w Go.
+const PARAM_SECTIONS = [
+  {
+    title: "Regulatory",
+    groups: [
+      {
+        // AltitudeThrottle → przepustnica (nie siła ciągu w N).
+        group: "Wysokość (PD)",
+        fields: [
+          { path: ["altitude", "kp"], label: "Kp wysokości Y", min: 0, max: 0.2, step: 0.001 },
+          { path: ["altitude", "kd"], label: "Kd wysokości Y", min: 0, max: 1, step: 0.01 },
+        ],
+      },
+      {
+        // Lateral: X → Vx_des → θ_cmd (nie „regulator pochylenia”).
+        group: "Pozycja boczna",
+        fields: [
+          { path: ["lateral", "posKp"], label: "Kp pozycji X", min: 0, max: 2, step: 0.01 },
+          { path: ["lateral", "maxLateralSpeed"], label: "Max |Vx| [m/s]", min: 0, max: 100, step: 1 },
+          { path: ["lateral", "velKp"], label: "Kp prędkości Vx", min: 0, max: 1, step: 0.01 },
+          { path: ["lateral", "maxTilt"], label: "Max θ_cmd [rad]", min: 0, max: 0.6, step: 0.01 },
+        ],
+      },
+      {
+        // Attitude: błąd θ → δg (TVC).
+        group: "Pochylenie / TVC (PD)",
+        fields: [
+          { path: ["attitude", "kp"], label: "Kp pochylenia θ", min: 0, max: 10, step: 0.1 },
+          { path: ["attitude", "kd"], label: "Kd pochylenia θ", min: 0, max: 5, step: 0.1 },
+          { path: ["attitude", "maxGimbalAngle"], label: "Max gimbal δg [rad]", min: 0, max: 0.2, step: 0.01 },
+        ],
+      },
+    ],
+  },
+  {
+    title: "Warunki początkowe",
+    groups: [
+      {
+        group: "Warunki początkowe",
+        fields: [
+          { path: ["ic", "x"], label: "Pozycja X₀ [m]", min: -1000, max: 1000, step: 1 },
+          { path: ["ic", "y"], label: "Wysokość Y₀ [m]", min: 10, max: 5000, step: 10 },
+          { path: ["ic", "vx"], label: "Prędkość Vx₀ [m/s]", min: -500, max: 500, step: 1 },
+          { path: ["ic", "vy"], label: "Prędkość Vy₀ [m/s]", min: -500, max: 100, step: 1 },
+          { path: ["ic", "angle"], label: "Pochylenie θ₀ [rad]", min: -0.6, max: 0.6, step: 0.01 },
+        ],
+      },
+    ],
+  },
+];
+
+function cloneParams(src) {
+  return JSON.parse(JSON.stringify(src));
+}
+
+function getPath(obj, path) {
+  return path.reduce((o, k) => o[k], obj);
+}
+
+function setPath(obj, path, value) {
+  let cur = obj;
+  for (let i = 0; i < path.length - 1; i++) cur = cur[path[i]];
+  cur[path[path.length - 1]] = value;
+}
+
+uiState.params = cloneParams(DEFAULT_PARAMS);
+
+const paramsRoot = document.getElementById("params-root");
+const paramInputs = []; // { path, range, number }
+
+// addParamRow buduje jeden wiersz suwak+number i rejestruje go w paramInputs.
+function addParamRow(parent, f) {
+  const row = document.createElement("div");
+  row.className = "param-row";
+  const lab = document.createElement("label");
+  lab.textContent = f.label;
+
+  const range = document.createElement("input");
+  range.type = "range";
+  range.min = f.min;
+  range.max = f.max;
+  range.step = f.step;
+  range.value = getPath(uiState.params, f.path);
+
+  const num = document.createElement("input");
+  num.type = "number";
+  num.min = f.min;
+  num.max = f.max;
+  num.step = f.step;
+  num.value = getPath(uiState.params, f.path);
+
+  // applyVal ogranicza wartość do [min,max] i synchronizuje suwak z inputem.
+  function applyVal(raw) {
+    let v = Number(raw);
+    if (!Number.isFinite(v)) v = getPath(DEFAULT_PARAMS, f.path);
+    v = Math.min(f.max, Math.max(f.min, v));
+    setPath(uiState.params, f.path, v);
+    range.value = v;
+    num.value = v;
+  }
+  range.addEventListener("input", () => applyVal(range.value));
+  num.addEventListener("change", () => applyVal(num.value));
+
+  row.append(lab, range, num);
+  parent.appendChild(row);
+  paramInputs.push({ path: f.path, range, number: num, field: f });
+}
+
+// Foldy zamknięte domyślnie — suwaki widać dopiero po rozwinięciu.
+for (const section of PARAM_SECTIONS) {
+  const fold = document.createElement("details");
+  fold.className = "param-fold";
+  const sum = document.createElement("summary");
+  sum.textContent = section.title;
+  fold.appendChild(sum);
+
+  const body = document.createElement("div");
+  body.className = "param-fold-body";
+
+  for (const group of section.groups) {
+    const box = document.createElement("div");
+    box.className = "param-group";
+    // Przy jednej grupie w sekcji pomijamy zbędny nagłówek h4.
+    if (section.groups.length > 1) {
+      const h = document.createElement("h4");
+      h.textContent = group.group;
+      box.appendChild(h);
+    }
+    for (const f of group.fields) addParamRow(box, f);
+    body.appendChild(box);
+  }
+
+  fold.appendChild(body);
+  paramsRoot.appendChild(fold);
+}
+
+const actions = document.createElement("div");
+actions.className = "param-actions";
+const btnApply = document.createElement("button");
+btnApply.type = "button";
+btnApply.textContent = "Zastosuj";
+const btnDefaults = document.createElement("button");
+btnDefaults.type = "button";
+btnDefaults.textContent = "Przywróć domyślne";
+actions.append(btnApply, btnDefaults);
+paramsRoot.appendChild(actions);
+
+// syncParamInputs ustawia suwaki/inputy z uiState.params.
+function syncParamInputs() {
+  for (const p of paramInputs) {
+    const v = getPath(uiState.params, p.path);
+    p.range.value = v;
+    p.number.value = v;
+  }
+}
+
 // ---------- WebSocket ----------
 // ws:// lub wss:// zależnie od tego, czy strona jest po http czy https
 const proto = location.protocol === "https:" ? "wss" : "ws";
 const ws = new WebSocket(`${proto}://${location.host}/ws`);
 
 ws.onopen = () => {
-  log.textContent = "połączono";
+  liveBar.textContent = "Połączono z serwerem";
 };
 
 ws.onmessage = (e) => {
   latest = JSON.parse(e.data);
   updateHud(latest);
+  chartStore.push(latest);
+  drawCharts();
 };
 
 ws.onclose = () => {
-  log.textContent += "\nrozłączono";
+  liveBar.textContent = "Utracono połączenie z serwerem";
 };
 
-// ---------- przyciski ----------
-function send(type) {
+// sendMsg wysyła dowolny obiekt JSON na WebSocket.
+function sendMsg(obj) {
   if (ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify({ type }));
+    ws.send(JSON.stringify(obj));
   }
 }
+
+function send(type) {
+  sendMsg({ type });
+}
+
+// Zastosuj: set_params + resetSim (IC wchodzą od razu).
+btnApply.onclick = () => {
+  chartStore.clear();
+  drawCharts();
+  sendMsg({
+    type: "set_params",
+    params: cloneParams(uiState.params),
+    resetSim: true,
+  });
+};
+
+// Przywróć domyślne: reset_params w Go + suwaki z DEFAULT_PARAMS (DefaultSessionConfig).
+btnDefaults.onclick = () => {
+  uiState.params = cloneParams(DEFAULT_PARAMS);
+  syncParamInputs();
+  chartStore.clear();
+  drawCharts();
+  sendMsg({ type: "reset_params", resetSim: true });
+};
+
 document.getElementById("btn-start").onclick = () => send("start");
 document.getElementById("btn-pause").onclick = () => send("pause");
-document.getElementById("btn-reset").onclick = () => send("reset");
+document.getElementById("btn-reset").onclick = () => {
+  chartStore.clear();
+  drawCharts();
+  send("reset");
+};

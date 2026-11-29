@@ -19,10 +19,11 @@ func main() {
 		r.Throttle = control.AltitudeThrottle(
 			r.Pos.Y, r.Vel.Y, rocket.TowerHeight,
 			r.Mass(), r.MaxThrust, r.Angle, dt,
+			control.DefaultAltitudeConfig,
 		)
-		desiredVx := control.LateralDesiredVx(r.Pos.X)
-		r.AngleCmd = control.LateralAngleFromVx(r.Vel.X, desiredVx)
-		r.GimbalCmd = control.AttitudeGimbal(r.Angle, r.AngleCmd, r.AngularVel)
+		desiredVx := control.LateralDesiredVx(r.Pos.X, control.DefaultLateralConfig)
+		r.AngleCmd = control.LateralAngleFromVx(r.Vel.X, desiredVx, control.DefaultLateralConfig)
+		r.GimbalCmd = control.AttitudeGimbal(r.Angle, r.AngleCmd, r.AngularVel, control.DefaultAttitudeConfig)
 		r.Step(dt)
 		t += dt
 		// log co 0.5 s

@@ -11,9 +11,12 @@ import (
 // upgrader to konwertuje HTTP na WebSocket
 var upgrader = websocket.Upgrader{}
 
-// clientMsg to wiadomość od klienta
+// clientMsg to wiadomość od klienta.
+// Typy: "start" | "pause" | "reset" | "set_params" | "reset_params".
 type clientMsg struct {
-	Type string `json:"type"` // "start" | "pause" | "reset"
+	Type     string         `json:"type"`
+	Params   *SessionConfig `json:"params,omitempty"`   // wymagane przy set_params
+	ResetSim bool           `json:"resetSim,omitempty"` // po set_params/reset_params: Reset() lotu
 }
 
 // obsługa WebSocket
@@ -42,6 +45,23 @@ func handleWS(s *Session) http.HandlerFunc {
 					s.Pause()
 				case "reset":
 					s.Reset()
+				case "set_params":
+					if msg.Params == nil {
+						log.Println("ws set_params: brak payload params")
+						continue
+					}
+					if err := s.SetConfig(*msg.Params); err != nil {
+						log.Println("ws set_params:", err)
+					}
+					if msg.ResetSim {
+						s.Reset()
+					}
+				case "reset_params":
+					// Przywraca gains + IC do DefaultSessionConfig (źródło prawdy w Go).
+					s.ResetConfig()
+					if msg.ResetSim {
+						s.Reset()
+					}
 				}
 			}
 		}()

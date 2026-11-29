@@ -1,11 +1,169 @@
 package server
 
 import (
+	"math"
 	"testing"
 
+	"rocket-sim/internal/control"
 	"rocket-sim/internal/rocket"
 	"rocket-sim/internal/vec"
 )
+
+// TestSanitizeSessionConfigClamp sprawdza clamp zakresów i naprawę NaN.
+func TestSanitizeSessionConfigClamp(t *testing.T) {
+	cfg := DefaultSessionConfig()
+	cfg.Altitude.Kp = 999
+	cfg.Altitude.Kd = -1
+	cfg.Lateral.MaxTilt = 10
+	cfg.Attitude.MaxGimbalAngle = 5
+	cfg.IC.Y = 1
+	cfg.IC.Angle = math.NaN()
+
+	got, err := sanitizeSessionConfig(cfg)
+	if err == nil {
+		t.Fatal("oczekiwany błąd przy NaN")
+	}
+	if got.Altitude.Kp != 0.2 {
+		t.Fatalf("Altitude.Kp clamp: got %v want 0.2", got.Altitude.Kp)
+	}
+	if got.Altitude.Kd != 0 {
+		t.Fatalf("Altitude.Kd clamp: got %v want 0", got.Altitude.Kd)
+	}
+	if got.Lateral.MaxTilt != 0.6 {
+		t.Fatalf("MaxTilt clamp: got %v want 0.6", got.Lateral.MaxTilt)
+	}
+	if got.Attitude.MaxGimbalAngle != rocket.DefaultMaxGimbalAngle {
+		t.Fatalf("MaxGimbalAngle clamp: got %v want %v", got.Attitude.MaxGimbalAngle, rocket.DefaultMaxGimbalAngle)
+	}
+	if got.IC.Y != 10 {
+		t.Fatalf("IC.Y clamp: got %v want 10", got.IC.Y)
+	}
+	def := DefaultSessionConfig()
+	if got.IC.Angle != def.IC.Angle {
+		t.Fatalf("IC.Angle po NaN: got %v want %v", got.IC.Angle, def.IC.Angle)
+	}
+}
+
+// TestSetConfigAffectsThrottle sprawdza, że zmienione Kp wpływa na Tick.
+// Y poniżej TowerHeight → dodatni błąd wysokości → większe Kp → większy throttle.
+func TestSetConfigAffectsThrottle(t *testing.T) {
+	s := NewSession()
+	place := func() {
+		s.mu.Lock()
+		s.r = rocket.NewStarship(vec.Vec2{X: 0, Y: 50}, vec.Vec2{})
+		s.running = true
+		s.caught = false
+		s.crashed = false
+		s.catching = false
+		s.hold = 0
+		s.mu.Unlock()
+	}
+
+	soft := DefaultSessionConfig()
+	soft.Altitude.Kp = 0.001
+	soft.Altitude.Kd = 0
+	if err := s.SetConfig(soft); err != nil {
+		t.Fatal(err)
+	}
+	place()
+	s.Tick(0.01)
+	thrSoft := s.State().Throttle
+
+	hard := DefaultSessionConfig()
+	hard.Altitude.Kp = 0.2
+	hard.Altitude.Kd = 0
+	if err := s.SetConfig(hard); err != nil {
+		t.Fatal(err)
+	}
+	place()
+	s.Tick(0.01)
+	thrHard := s.State().Throttle
+
+	if thrHard <= thrSoft {
+		t.Fatalf("większe Kp → większy throttle przy Y=50: soft=%v hard=%v", thrSoft, thrHard)
+	}
+}
+
+// TestStartAfterCaught sprawdza, że Start po końcu lotu robi auto-reset i wznawia.
+func TestStartAfterCaught(t *testing.T) {
+	s := NewSession()
+	s.mu.Lock()
+	s.caught = true
+	s.running = false
+	s.t = 12
+	s.mu.Unlock()
+
+	s.Start()
+	st := s.State()
+	if st.Caught {
+		t.Fatal("po Start caught powinno być false")
+	}
+	if st.T != 0 {
+		t.Fatalf("po auto-reset t powinno być 0, jest %v", st.T)
+	}
+	s.mu.Lock()
+	running := s.running
+	s.mu.Unlock()
+	if !running {
+		t.Fatal("po Start running powinno być true")
+	}
+}
+
+// TestSnapshotExtendedFields sprawdza, że telemetria ma pola pod wykresy.
+func TestSnapshotExtendedFields(t *testing.T) {
+	r := rocket.NewStarship(vec.Vec2{X: -50, Y: 800}, vec.Vec2{X: 10, Y: -80})
+	r.AngularVel = 0.05
+	msg := Snapshot(r, 1.5, false, false, false)
+
+	if msg.Speed <= 0 {
+		t.Fatalf("speed powinno być > 0, jest %v", msg.Speed)
+	}
+	wantSpeed := r.Vel.Len()
+	if msg.Speed != wantSpeed {
+		t.Fatalf("speed: got %v want %v", msg.Speed, wantSpeed)
+	}
+	if msg.AngularVel != 0.05 {
+		t.Fatalf("angularVel: got %v want 0.05", msg.AngularVel)
+	}
+	// Przy Vel≠0 drag powinien być niezerowy; lift zależy od α.
+	if msg.Fd <= 0 {
+		t.Fatalf("fd powinno być > 0 przy Vel≠0, jest %v", msg.Fd)
+	}
+	if msg.Aero < msg.Fd && msg.Aero < msg.Fl {
+		t.Fatalf("aero=%v nie wygląda na |Fd+Fl| (fd=%v fl=%v)", msg.Aero, msg.Fd, msg.Fl)
+	}
+	if msg.Cd <= 0 {
+		t.Fatalf("cd powinno być > 0, jest %v", msg.Cd)
+	}
+}
+
+// TestResetConfig przywraca gains i IC do DefaultSessionConfig.
+func TestResetConfig(t *testing.T) {
+	s := NewSession()
+	changed := DefaultSessionConfig()
+	changed.Altitude.Kp = 0.1
+	changed.IC.Y = 500
+	if err := s.SetConfig(changed); err != nil {
+		t.Fatalf("SetConfig: %v", err)
+	}
+	got := s.Config()
+	if got.Altitude.Kp != 0.1 || got.IC.Y != 500 {
+		t.Fatalf("config nie został ustawiony: kp=%v y=%v", got.Altitude.Kp, got.IC.Y)
+	}
+
+	s.ResetConfig()
+	def := DefaultSessionConfig()
+	got = s.Config()
+	if got.Altitude.Kp != def.Altitude.Kp {
+		t.Fatalf("Altitude.Kp: got %v want %v", got.Altitude.Kp, def.Altitude.Kp)
+	}
+	if got.IC.Y != def.IC.Y {
+		t.Fatalf("IC.Y: got %v want %v", got.IC.Y, def.IC.Y)
+	}
+	if got.Lateral.PosKp != control.DefaultPosKp {
+		t.Fatalf("Lateral.PosKp: got %v want %v", got.Lateral.PosKp, control.DefaultPosKp)
+	}
+}
 
 func TestTelemetryMovesDuringCatching(t *testing.T) {
 	s := NewSession()
