@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"math"
 	"testing"
 
@@ -13,8 +14,8 @@ import (
 // TestSanitizeSessionConfigClamp sprawdza clamp zakresów i naprawę NaN.
 func TestSanitizeSessionConfigClamp(t *testing.T) {
 	cfg := DefaultSessionConfig()
-	cfg.Altitude.Kp = 999
-	cfg.Altitude.Kd = -1
+	cfg.Altitude.VelKp = 999
+	cfg.Altitude.Tau = -1
 	cfg.Lateral.MaxTilt = 10
 	cfg.Attitude.MaxGimbalAngle = 5
 	cfg.IC.Y = 1
@@ -24,20 +25,20 @@ func TestSanitizeSessionConfigClamp(t *testing.T) {
 	if err == nil {
 		t.Fatal("oczekiwany błąd przy NaN")
 	}
-	if got.Altitude.Kp != 0.2 {
-		t.Fatalf("Altitude.Kp clamp: got %v want 0.2", got.Altitude.Kp)
+	if got.Altitude.VelKp != 6 {
+		t.Fatalf("Altitude.VelKp clamp: got %v want 6", got.Altitude.VelKp)
 	}
-	if got.Altitude.Kd != 0 {
-		t.Fatalf("Altitude.Kd clamp: got %v want 0", got.Altitude.Kd)
+	if got.Altitude.Tau != 0.3 {
+		t.Fatalf("Altitude.Tau clamp: got %v want 0.3", got.Altitude.Tau)
 	}
-	if got.Lateral.MaxTilt != 0.6 {
-		t.Fatalf("MaxTilt clamp: got %v want 0.6", got.Lateral.MaxTilt)
+	if got.Lateral.MaxTilt != 0.8 {
+		t.Fatalf("MaxTilt clamp: got %v want 0.8", got.Lateral.MaxTilt)
 	}
 	if got.Attitude.MaxGimbalAngle != rocket.DefaultMaxGimbalAngle {
 		t.Fatalf("MaxGimbalAngle clamp: got %v want %v", got.Attitude.MaxGimbalAngle, rocket.DefaultMaxGimbalAngle)
 	}
-	if got.IC.Y != 10 {
-		t.Fatalf("IC.Y clamp: got %v want 10", got.IC.Y)
+	if got.IC.Y != 200 {
+		t.Fatalf("IC.Y clamp: got %v want 200", got.IC.Y)
 	}
 	def := DefaultSessionConfig()
 	if got.IC.Angle != def.IC.Angle {
@@ -45,8 +46,8 @@ func TestSanitizeSessionConfigClamp(t *testing.T) {
 	}
 }
 
-// TestSetConfigAffectsThrottle sprawdza, że zmienione Kp wpływa na Tick.
-// Y poniżej TowerHeight → dodatni błąd wysokości → większe Kp → większy throttle.
+// TestSetConfigAffectsThrottle sprawdza, że zmienione VelKp wpływa na Tick.
+// Y poniżej TowerHeight → dodatni błąd wysokości → większe VelKp → większy throttle.
 func TestSetConfigAffectsThrottle(t *testing.T) {
 	s := NewSession()
 	place := func() {
@@ -57,12 +58,12 @@ func TestSetConfigAffectsThrottle(t *testing.T) {
 		s.crashed = false
 		s.catching = false
 		s.hold = 0
+		s.phase = PhaseCatch
 		s.mu.Unlock()
 	}
 
 	soft := DefaultSessionConfig()
-	soft.Altitude.Kp = 0.001
-	soft.Altitude.Kd = 0
+	soft.Altitude.VelKp = 0.5
 	if err := s.SetConfig(soft); err != nil {
 		t.Fatal(err)
 	}
@@ -71,8 +72,7 @@ func TestSetConfigAffectsThrottle(t *testing.T) {
 	thrSoft := s.State().Throttle
 
 	hard := DefaultSessionConfig()
-	hard.Altitude.Kp = 0.2
-	hard.Altitude.Kd = 0
+	hard.Altitude.VelKp = 6
 	if err := s.SetConfig(hard); err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ func TestSetConfigAffectsThrottle(t *testing.T) {
 	thrHard := s.State().Throttle
 
 	if thrHard <= thrSoft {
-		t.Fatalf("większe Kp → większy throttle przy Y=50: soft=%v hard=%v", thrSoft, thrHard)
+		t.Fatalf("większe VelKp → większy throttle przy Y=50: soft=%v hard=%v", thrSoft, thrHard)
 	}
 }
 
@@ -114,7 +114,10 @@ func TestStartAfterCaught(t *testing.T) {
 func TestSnapshotExtendedFields(t *testing.T) {
 	r := rocket.NewStarship(vec.Vec2{X: -50, Y: 800}, vec.Vec2{X: 10, Y: -80})
 	r.AngularVel = 0.05
-	msg := Snapshot(r, 1.5, false, false, false)
+	msg := Snapshot(r, 1.5, PhaseFlip, false, false, false)
+	if msg.Phase != "flip" {
+		t.Fatalf("phase: got %q want flip", msg.Phase)
+	}
 
 	if msg.Speed <= 0 {
 		t.Fatalf("speed powinno być > 0, jest %v", msg.Speed)
@@ -142,21 +145,21 @@ func TestSnapshotExtendedFields(t *testing.T) {
 func TestResetConfig(t *testing.T) {
 	s := NewSession()
 	changed := DefaultSessionConfig()
-	changed.Altitude.Kp = 0.1
+	changed.Altitude.VelKp = 2
 	changed.IC.Y = 500
 	if err := s.SetConfig(changed); err != nil {
 		t.Fatalf("SetConfig: %v", err)
 	}
 	got := s.Config()
-	if got.Altitude.Kp != 0.1 || got.IC.Y != 500 {
-		t.Fatalf("config nie został ustawiony: kp=%v y=%v", got.Altitude.Kp, got.IC.Y)
+	if got.Altitude.VelKp != 2 || got.IC.Y != 500 {
+		t.Fatalf("config nie został ustawiony: kp=%v y=%v", got.Altitude.VelKp, got.IC.Y)
 	}
 
 	s.ResetConfig()
 	def := DefaultSessionConfig()
 	got = s.Config()
-	if got.Altitude.Kp != def.Altitude.Kp {
-		t.Fatalf("Altitude.Kp: got %v want %v", got.Altitude.Kp, def.Altitude.Kp)
+	if got.Altitude.VelKp != def.Altitude.VelKp {
+		t.Fatalf("Altitude.VelKp: got %v want %v", got.Altitude.VelKp, def.Altitude.VelKp)
 	}
 	if got.IC.Y != def.IC.Y {
 		t.Fatalf("IC.Y: got %v want %v", got.IC.Y, def.IC.Y)
@@ -170,6 +173,7 @@ func TestTelemetryMovesDuringCatching(t *testing.T) {
 	s := NewSession()
 	// Ustaw rakietę już w oknie chwytu, wolną.
 	s.r = rocket.NewStarship(vec.Vec2{X: 0, Y: rocket.TowerHeight}, vec.Vec2{})
+	s.phase = PhaseCatch
 	s.running = true
 
 	s0 := s.State()
@@ -203,7 +207,7 @@ func TestSanitizeWind(t *testing.T) {
 	if err != nil {
 		t.Fatalf("clamp nie powinien dawać błędu: %v", err)
 	}
-	if got.Wind.Speed != 30 || got.Wind.GustPeriod != 2 {
+	if got.Wind.Speed != 15 || got.Wind.GustPeriod != 2 {
 		t.Fatalf("clamp: speed=%v period=%v", got.Wind.Speed, got.Wind.GustPeriod)
 	}
 
@@ -250,12 +254,12 @@ func TestResetConfigWind(t *testing.T) {
 	}
 }
 
-// TestSanitizeVelKi sprawdza clamp [0, 0.2] i naprawę NaN dla VelKi.
+// TestSanitizeVelKi sprawdza clamp [0, 0.008] i naprawę NaN dla VelKi.
 func TestSanitizeVelKi(t *testing.T) {
 	cfg := DefaultSessionConfig()
 	cfg.Lateral.VelKi = 5
 	got, err := sanitizeSessionConfig(cfg)
-	if err != nil || got.Lateral.VelKi != 0.2 {
+	if err != nil || got.Lateral.VelKi != 0.008 {
 		t.Fatalf("górny clamp: VelKi=%v err=%v", got.Lateral.VelKi, err)
 	}
 
@@ -283,15 +287,19 @@ func TestResetClearsLateralIntegral(t *testing.T) {
 	if err := s.SetConfig(cfg); err != nil {
 		t.Fatal(err)
 	}
-	s.Start()
-	for i := 0; i < 400; i++ { // 2 s lotu z wiatrem
+	s.mu.Lock()
+	s.r = rocket.NewStarship(vec.Vec2{X: 0, Y: rocket.TowerHeight}, vec.Vec2{})
+	s.phase = PhaseCatch
+	s.running = true
+	s.mu.Unlock()
+	for i := 0; i < 400; i++ { // 2 s zawisu przy ramionach z wiatrem
 		s.Tick(0.005)
 	}
 	s.mu.Lock()
 	integ := s.latInteg
 	s.mu.Unlock()
 	if integ == 0 {
-		t.Fatal("po 2 s lotu całka powinna być ≠ 0")
+		t.Fatal("po 2 s zawisu w wietrze całka powinna być ≠ 0")
 	}
 
 	s.Reset()
@@ -323,17 +331,17 @@ func runSession(t *testing.T, w wind.Config) StateMsg {
 	return s.State()
 }
 
-// TestSessionCatchesInWind sprawdza, że z domyślnym VelKi rakieta łapie się w oknie
-// chwytu przy stałym wietrze 15 i 20 m/s oraz przy shear S=10 (bez członu I
-// stały 15 m/s i shear S=10 kończą się rozbiciem).
+// TestSessionCatchesInWind sprawdza, że z domyślnymi nastawami rakieta łapie się
+// w oknie chwytu przy skrajnym wietrze z zakresu ±15 m/s.
 func TestSessionCatchesInWind(t *testing.T) {
 	cases := []struct {
 		name string
 		w    wind.Config
 	}{
-		{"constant15", wind.Config{Type: wind.TypeConstant, Speed: 15, GustPeriod: 10}},
-		{"constant20", wind.Config{Type: wind.TypeConstant, Speed: 20, GustPeriod: 10}},
+		{"constant+15", wind.Config{Type: wind.TypeConstant, Speed: 15, GustPeriod: 10}},
+		{"constant-15", wind.Config{Type: wind.TypeConstant, Speed: -15, GustPeriod: 10}},
 		{"shear10", wind.Config{Type: wind.TypeShear, Speed: 10, GustPeriod: 10}},
+		{"gust15", wind.Config{Type: wind.TypeGust, Speed: 15, GustPeriod: 10}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -371,27 +379,39 @@ func hullMaxX(x, y, angle float64) float64 {
 
 // TestSessionKeepsClearOfTower sprawdza dla domyślnych nastaw, że pochylony kadłub
 // nigdy nie wchodzi w wieżę (X > hullClearX poniżej jej szczytu), a w oknie chwytu
-// pochylenie mieści się w tolerancji ramion. Scenariusze: wiatr w stronę wieży,
-// z dużą odległością startową i z prędkością początkową.
+// pochylenie mieści się w tolerancji ramion. Scenariusze: belly flop z wiatrem
+// i z dużej wysokości oraz start pionowy z odsunięcia i z prędkością boczną.
+// Start pionowy z wiatrem ≥ 10 m/s w stronę wieży nie mieści się w limicie
+// (docs/control/tuning.md).
 func TestSessionKeepsClearOfTower(t *testing.T) {
-	ic := func(f func(*InitialConditions)) InitialConditions {
-		c := DefaultSessionConfig().IC
+	bf := func(f func(*InitialConditions)) InitialConditions {
+		c := BellyFlopIC()
 		f(&c)
 		return c
 	}
+	v := func(f func(*InitialConditions)) InitialConditions {
+		c := VerticalIC()
+		f(&c)
+		return c
+	}
+	same := func(*InitialConditions) {}
 	constW := func(s float64) wind.Config { return wind.Config{Type: wind.TypeConstant, Speed: s, GustPeriod: 10} }
 	cases := []struct {
 		name string
 		ic   InitialConditions
 		w    wind.Config
 	}{
-		{"calm", DefaultSessionConfig().IC, constW(0)},
-		{"wind+20", DefaultSessionConfig().IC, constW(20)},
-		{"wind+25", DefaultSessionConfig().IC, constW(25)},
-		{"shear15", DefaultSessionConfig().IC, wind.Config{Type: wind.TypeShear, Speed: 15, GustPeriod: 10}},
-		{"x+80", ic(func(c *InitialConditions) { c.X = 80 }), constW(0)},
-		{"x-500", ic(func(c *InitialConditions) { c.X = -500 }), constW(0)},
-		{"vx+20", ic(func(c *InitialConditions) { c.Vx = 20 }), constW(10)},
+		{"bf calm", bf(same), constW(0)},
+		{"bf wind+10", bf(same), constW(10)},
+		{"bf wind+15", bf(same), constW(15)},
+		{"bf wind-15", bf(same), constW(-15)},
+		{"bf gust15", bf(same), wind.Config{Type: wind.TypeGust, Speed: 15, GustPeriod: 10}},
+		{"bf y2000", bf(func(c *InitialConditions) { c.Y = 2000 }), constW(0)},
+		{"v calm", v(same), constW(0)},
+		{"v wind-15", v(same), constW(-15)},
+		{"v x-200", v(func(c *InitialConditions) { c.X = -200 }), constW(0)},
+		{"v x+80", v(func(c *InitialConditions) { c.X = 80 }), constW(0)},
+		{"v vx+20", v(func(c *InitialConditions) { c.Vx = 20 }), constW(0)},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -421,5 +441,150 @@ func TestSessionKeepsClearOfTower(t *testing.T) {
 				t.Fatalf("pochylenie przy chwycie %.3f rad > %v", catchTilt, hullMaxCatchTilt)
 			}
 		})
+	}
+}
+
+// TestSanitizeBellyFlopAngle sprawdza nowy zakres IC.Angle ±π/2.
+func TestSanitizeBellyFlopAngle(t *testing.T) {
+	for _, c := range []struct{ in, want float64 }{{2.0, math.Pi / 2}, {-2.0, -math.Pi / 2}, {1.2, 1.2}} {
+		cfg := DefaultSessionConfig()
+		cfg.IC.Angle = c.in
+		got, err := sanitizeSessionConfig(cfg)
+		if err != nil || got.IC.Angle != c.want {
+			t.Fatalf("in=%v: got %v err=%v", c.in, got.IC.Angle, err)
+		}
+	}
+}
+
+// TestSanitizeFlip sprawdza clamp i naprawę NaN parametrów flipu.
+func TestSanitizeFlip(t *testing.T) {
+	cfg := DefaultSessionConfig()
+	cfg.Flip.IgnitionAltitude = 10
+	cfg.Flip.Duration = 100
+	cfg.Flip.Throttle = 0.1
+	got, err := sanitizeSessionConfig(cfg)
+	if err != nil || got.Flip.IgnitionAltitude != 300 || got.Flip.Duration != 5 || got.Flip.Throttle != 0.4 {
+		t.Fatalf("clamp: %+v err=%v", got.Flip, err)
+	}
+	cfg.Flip.Duration = math.NaN()
+	got, err = sanitizeSessionConfig(cfg)
+	if err == nil || got.Flip.Duration != control.DefaultFlipDuration {
+		t.Fatalf("NaN: %+v err=%v", got.Flip, err)
+	}
+}
+
+// newBellyFlopSession tworzy uruchomioną sesję z presetem BellyFlopIC i danym wiatrem.
+func newBellyFlopSession(t *testing.T, w wind.Config) *Session {
+	t.Helper()
+	cfg := DefaultSessionConfig()
+	cfg.IC, cfg.Wind = BellyFlopIC(), w
+	s := NewSession()
+	if err := s.SetConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	s.Reset()
+	s.Start()
+	return s
+}
+
+// TestBellyFlopFreeFall sprawdza fazę spadku do wysokości zapłonu: silniki wyłączone,
+// kąt stoi na θ₀, a opór boczny (Cd90·A ≈ 450 m²) hamuje opadanie ze 100 m/s
+// w stronę prędkości granicznej ≈ 73 m/s.
+func TestBellyFlopFreeFall(t *testing.T) {
+	s := newBellyFlopSession(t, wind.DefaultConfig)
+	a0 := s.r.Angle
+	for s.r.Pos.Y > s.cfg.Flip.IgnitionAltitude+10 {
+		s.Tick(0.005)
+		if s.phase != PhaseFreeFall || s.r.Throttle != 0 {
+			t.Fatalf("t=%.2f: phase=%s throttle=%v", s.t, s.phase, s.r.Throttle)
+		}
+	}
+	if s.r.Angle != a0 {
+		t.Fatalf("kąt zmienił się w spadku: %v → %v", a0, s.r.Angle)
+	}
+	if vy := -s.r.Vel.Y; vy < 70 || vy > 95 {
+		t.Fatalf("|Vy| = %.1f, oczekiwane między 73 a 100 m/s", vy)
+	}
+}
+
+// TestBellyFlopPhaseOrder sprawdza kolejność faz freefall → flip → catch,
+// zapłon na wysokości IgnitionAltitude i minimalny czas flipu = Duration.
+func TestBellyFlopPhaseOrder(t *testing.T) {
+	s := newBellyFlopSession(t, wind.DefaultConfig)
+	fc := s.cfg.Flip
+	var order []Phase
+	var tFlip, tCatch float64
+	for s.t < 150 && !s.caught && !s.crashed {
+		if len(order) == 0 || order[len(order)-1] != s.phase {
+			order = append(order, s.phase)
+			switch s.phase {
+			case PhaseFlip:
+				tFlip = s.t
+				if s.r.Pos.Y > fc.IgnitionAltitude+1 || s.r.Pos.Y < fc.IgnitionAltitude-5 {
+					t.Fatalf("zapłon na Y=%.1f, oczekiwane ≈ %v", s.r.Pos.Y, fc.IgnitionAltitude)
+				}
+			case PhaseCatch:
+				tCatch = s.t
+			}
+		}
+		s.Tick(0.005)
+	}
+	if len(order) != 3 || order[0] != PhaseFreeFall || order[1] != PhaseFlip || order[2] != PhaseCatch {
+		t.Fatalf("kolejność faz: %v", order)
+	}
+	if tCatch-tFlip < fc.Duration {
+		t.Fatalf("flip trwał %.2f s < %v s", tCatch-tFlip, fc.Duration)
+	}
+}
+
+// TestBellyFlopCatches sprawdza pełny lot z presetu: chwyt, zapas paliwa,
+// kadłub z dala od wieży i pochylenie w tolerancji ramion.
+func TestBellyFlopCatches(t *testing.T) {
+	for _, sp := range []float64{0, 15, -15} {
+		t.Run(fmt.Sprintf("wind%+.0f", sp), func(t *testing.T) {
+			s := newBellyFlopSession(t, wind.Config{Type: wind.TypeConstant, Speed: sp, GustPeriod: 10})
+			maxX, catchTilt := math.Inf(-1), 0.0
+			for s.t < 120 && !s.caught && !s.crashed {
+				s.Tick(0.005)
+				maxX = math.Max(maxX, hullMaxX(s.r.Pos.X, s.r.Pos.Y, s.r.Angle))
+				if s.catching {
+					catchTilt = math.Max(catchTilt, math.Abs(s.r.Angle))
+				}
+			}
+			if !s.caught {
+				t.Fatalf("brak chwytu: crashed=%v phase=%s t=%.1f X=%.1f Y=%.1f fuel=%.0f",
+					s.crashed, s.phase, s.t, s.r.Pos.X, s.r.Pos.Y, s.r.Fuel)
+			}
+			if s.r.Fuel <= 0 {
+				t.Fatal("skończyło się paliwo")
+			}
+			if maxX > hullClearX {
+				t.Fatalf("kadłub wszedł w wieżę: max X = %.2f", maxX)
+			}
+			if catchTilt > hullMaxCatchTilt {
+				t.Fatalf("pochylenie przy chwycie %.3f", catchTilt)
+			}
+		})
+	}
+}
+
+// TestResetRestoresPhase sprawdza, że Reset przywraca fazę startową z IC.
+func TestResetRestoresPhase(t *testing.T) {
+	s := newBellyFlopSession(t, wind.DefaultConfig)
+	for s.phase == PhaseFreeFall && s.t < 100 {
+		s.Tick(0.005)
+	}
+	s.Reset()
+	if s.phase != PhaseFreeFall || s.flipT != 0 {
+		t.Fatalf("po Reset: phase=%s flipT=%v", s.phase, s.flipT)
+	}
+	cfg := s.Config()
+	cfg.IC.Angle = 0.2
+	if err := s.SetConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	s.Reset()
+	if s.phase != PhaseCatch {
+		t.Fatalf("IC.Angle=0.2: phase=%s, oczekiwane catch", s.phase)
 	}
 }

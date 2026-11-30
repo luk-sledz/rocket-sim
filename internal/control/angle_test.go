@@ -20,7 +20,7 @@ func TestLateralSoftCatch(t *testing.T) {
 		)
 		desiredVx := LateralDesiredVx(r.Pos.X, DefaultLateralConfig)
 		r.AngleCmd, latInteg = LateralAngleFromVx(r.Vel.X, desiredVx, latInteg, dt, DefaultLateralConfig)
-		r.GimbalCmd = AttitudeGimbal(r.Angle, r.AngleCmd, r.AngularVel, DefaultAttitudeConfig)
+		r.GimbalCmd = AttitudeGimbal(r.Angle, r.AngleCmd, r.AngularVel, r.GimbalAuthority(), DefaultAttitudeConfig)
 		r.Step(dt)
 		if r.Caught(5, 5, 2) {
 			return
@@ -34,17 +34,27 @@ func TestLateralSoftCatch(t *testing.T) {
 // TestLateralDesiredVx sprawdza znak i saturację desiredVx względem X.
 func TestLateralDesiredVx(t *testing.T) {
 	cfg := DefaultLateralConfig
-	// znak: X>0 → VxCmd < 0
 	if v := LateralDesiredVx(40, cfg); v >= 0 {
 		t.Fatalf("X=40 → desiredVx powinno być < 0, jest %v", v)
 	}
-	// saturacja: duży |X| → ±MaxLateralSpeed
-	far := 2 * cfg.MaxLateralSpeed / cfg.PosKp // X dwa razy dalej niż punkt nasycenia
-	if v := LateralDesiredVx(far, cfg); v != -DefaultMaxLateralSpeed {
-		t.Fatalf("X=%v → powinno saturować do %v, jest %v", far, -DefaultMaxLateralSpeed, v)
+	cfg.BrakeAccel = 0
+	far := 2 * cfg.MaxLateralSpeed / cfg.PosKp
+	if v := LateralDesiredVx(far, cfg); v != -cfg.MaxLateralSpeed {
+		t.Fatalf("X=%v → powinno saturować do %v, jest %v", far, -cfg.MaxLateralSpeed, v)
 	}
-	if v := LateralDesiredVx(-far, cfg); v != DefaultMaxLateralSpeed {
-		t.Fatalf("X=%v → powinno saturować do %v, jest %v", -far, DefaultMaxLateralSpeed, v)
+	if v := LateralDesiredVx(-far, cfg); v != cfg.MaxLateralSpeed {
+		t.Fatalf("X=%v → powinno saturować do %v, jest %v", -far, cfg.MaxLateralSpeed, v)
+	}
+}
+
+// TestLateralDesiredVxBrakeProfile sprawdza limit √(2·a·|X|) profilu hamowania.
+func TestLateralDesiredVxBrakeProfile(t *testing.T) {
+	cfg := DefaultLateralConfig
+	for _, x := range []float64{50, 200, 1000} {
+		want := math.Min(math.Min(cfg.PosKp*x, cfg.MaxLateralSpeed), math.Sqrt(2*cfg.BrakeAccel*x))
+		if v := LateralDesiredVx(x, cfg); math.Abs(v+want) > 1e-12 {
+			t.Fatalf("X=%v → %v, oczekiwane %v", x, v, -want)
+		}
 	}
 }
 
@@ -61,20 +71,41 @@ func TestLateralAngleFromVx(t *testing.T) {
 	}
 }
 
-// TestAttitudeGimbal sprawdza znak, saturację i człon D regulatora postawy.
+// TestAttitudeGimbal sprawdza znak (dysza za środkiem masy), saturację i człon D.
 func TestAttitudeGimbal(t *testing.T) {
 	cfg := DefaultAttitudeConfig
-	// chcę kąt większy niż mam → dodatni gimbal
-	if g := AttitudeGimbal(0, 0.1, 0, cfg); g <= 0 {
-		t.Fatalf("AngleCmd>Angle → Gimbal>0, jest %v", g)
+	const authority = 1.0
+	if g := AttitudeGimbal(0, 0.1, 0, authority, cfg); g >= 0 {
+		t.Fatalf("AngleCmd>Angle → Gimbal<0, jest %v", g)
 	}
-	// saturacja
-	if g := AttitudeGimbal(0, 1.0, 0, cfg); g != DefaultMaxGimbalAngle {
-		t.Fatalf("duży błąd → %v, oczekiwane %v", g, DefaultMaxGimbalAngle)
+	if g := AttitudeGimbal(0, 1.0, 0, authority, cfg); g != -DefaultMaxGimbalAngle {
+		t.Fatalf("duży błąd → %v, oczekiwane %v", g, -DefaultMaxGimbalAngle)
 	}
-	// człon D: przy celu, ale ω>0 → ujemny gimbal (gasi obrót)
-	if g := AttitudeGimbal(0.1, 0.1, 0.5, cfg); g >= 0 {
-		t.Fatalf("ω>0 przy err=0 → Gimbal<0, jest %v", g)
+	if g := AttitudeGimbal(0.1, 0.1, 0.5, authority, cfg); g <= 0 {
+		t.Fatalf("ω>0 przy e=0 → Gimbal>0, jest %v", g)
+	}
+}
+
+// TestAttitudeGimbalScheduling sprawdza, że mniejszy autorytet daje większe
+// wychylenie przy tym samym błędzie (ε = A·sin δ jest stałe).
+func TestAttitudeGimbalScheduling(t *testing.T) {
+	cfg := DefaultAttitudeConfig
+	lo := AttitudeGimbal(0, 0.01, 0, 2, cfg)
+	hi := AttitudeGimbal(0, 0.01, 0, 4, cfg)
+	if math.Abs(2*math.Sin(lo)-4*math.Sin(hi)) > 1e-12 {
+		t.Fatalf("ε różne: A=2 → δ=%v, A=4 → δ=%v", lo, hi)
+	}
+}
+
+// TestAttitudeGimbalBrakeLimit sprawdza, że przy dużym błędzie i prędkości kątowej
+// równej limitowi hamowania regulator nie przyspiesza już obrotu.
+func TestAttitudeGimbalBrakeLimit(t *testing.T) {
+	cfg := DefaultAttitudeConfig
+	const authority, e = 1.0, 0.5
+	epsMax := authority * math.Sin(cfg.MaxGimbalAngle)
+	wLim := math.Sqrt(2 * attBrakeMargin * epsMax * e)
+	if g := AttitudeGimbal(0, e, wLim, authority, cfg); math.Abs(g) > 1e-9 {
+		t.Fatalf("ω = ω_lim → Gimbal≈0, jest %v", g)
 	}
 }
 
@@ -92,22 +123,36 @@ func TestLateralAngleFromVx_KiZeroIsP(t *testing.T) {
 	}
 }
 
-// TestLateralAngleFromVx_AntiWindup sprawdza, że przy stałym dużym błędzie
-// całka zatrzymuje się na ±MaxTilt/VelKi zamiast rosnąć bez końca.
+// TestLateralAngleFromVx_IntegZone sprawdza, że poza strefą |e| ≤ IntegZone
+// całka się nie zmienia.
+func TestLateralAngleFromVx_IntegZone(t *testing.T) {
+	cfg := DefaultLateralConfig
+	_, integ := LateralAngleFromVx(cfg.IntegZone+1, 0, 0.3, 0.01, cfg)
+	if integ != 0.3 {
+		t.Fatalf("poza strefą całka=%v, oczekiwane 0.3", integ)
+	}
+	_, integ = LateralAngleFromVx(cfg.IntegZone/2, 0, 0.3, 0.01, cfg)
+	if integ <= 0.3 {
+		t.Fatalf("w strefie całka powinna rosnąć, jest %v", integ)
+	}
+}
+
+// TestLateralAngleFromVx_AntiWindup sprawdza, że przy długotrwałym błędzie
+// całka zatrzymuje się na granicy nasycenia wyjścia zamiast rosnąć bez końca.
 func TestLateralAngleFromVx_AntiWindup(t *testing.T) {
 	cfg := DefaultLateralConfig
-	limit := cfg.MaxTilt / cfg.VelKi
+	const e = 1.0
 	integ := 0.0
-	for i := 0; i < 100000; i++ { // 1000 s błędu 10 m/s → bez clampa całka = 10000
-		_, integ = LateralAngleFromVx(10, 0, integ, 0.01, cfg)
+	for i := 0; i < 100000; i++ {
+		_, integ = LateralAngleFromVx(e, 0, integ, 0.01, cfg)
 	}
-	if math.Abs(integ-limit) > 1e-9 {
-		t.Fatalf("całka=%v, oczekiwane limit %v", integ, limit)
+	sat := (cfg.MaxTilt - cfg.VelKp*e) / cfg.VelKi
+	if integ > sat+e*0.01 || integ < sat-e*0.01 {
+		t.Fatalf("całka=%v, oczekiwane ≈ %v", integ, sat)
 	}
-	// po zmianie znaku błędu całka od razu wychodzi z nasycenia (brak windupu)
-	_, integ = LateralAngleFromVx(-10, 0, integ, 0.01, cfg)
-	if integ >= limit {
-		t.Fatalf("całka powinna spaść poniżej limitu, jest %v", integ)
+	_, next := LateralAngleFromVx(-e, 0, integ, 0.01, cfg)
+	if next >= integ {
+		t.Fatalf("po zmianie znaku błędu całka powinna maleć: %v → %v", integ, next)
 	}
 }
 

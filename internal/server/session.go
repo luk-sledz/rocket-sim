@@ -12,12 +12,14 @@ import (
 	"rocket-sim/internal/wind"
 )
 
+// Domyślne IC: belly flop — rakieta pozioma, dziób w −X (w stronę osi wieży).
 const (
-	defaultInitX     = -100.0
+	defaultInitX     = 100.0
 	defaultInitY     = 1000.0
+	defaultInitFuel  = 15000.0 // kg — paliwo na flip i lądowanie
 	defaultInitVx    = 0.0
 	defaultInitVy    = -100.0
-	defaultInitAngle = 0.0
+	defaultInitAngle = -math.Pi / 2
 )
 
 // InitialConditions trzyma warunki początkowe rakiety używane przy Reset.
@@ -27,19 +29,52 @@ type InitialConditions struct {
 	Vx    float64 `json:"vx"`
 	Vy    float64 `json:"vy"`
 	Angle float64 `json:"angle"`
+	Fuel  float64 `json:"fuel"` // masa paliwa [kg]
 }
 
-// SessionConfig trzyma konfigurowalne parametry regulatorów i IC sesji.
-// Zmiana tej struktury nie zmienia równań sterowania, tylko ich współczynniki.
+// SessionConfig trzyma konfigurowalne parametry regulatorów, IC, wiatru i flipu.
 type SessionConfig struct {
 	Altitude control.AltitudeConfig `json:"altitude"`
 	Lateral  control.LateralConfig  `json:"lateral"`
 	Attitude control.AttitudeConfig `json:"attitude"`
 	IC       InitialConditions      `json:"ic"`
 	Wind     wind.Config            `json:"wind"`
+	Flip     control.FlipConfig     `json:"flip"`
 }
 
-// DefaultSessionConfig zwraca domyślną konfigurację sesji zgodną z obecnym CLI.
+// Phase to faza lotu: freefall → flip → catch.
+type Phase string
+
+const (
+	PhaseFreeFall Phase = "freefall" // silniki wyłączone
+	PhaseFlip     Phase = "flip"     // zapłon i obrót do pionu
+	PhaseCatch    Phase = "catch"    // regulatory wysokości, boczny i postawy
+)
+
+// bellyFlopMinAngle to |θ₀| [rad], powyżej którego lot zaczyna się w fazie freefall.
+const bellyFlopMinAngle = 0.6
+
+// initialPhase zwraca fazę startową: freefall dla startu poziomego,
+// catch dla startu bliskiego pionowi.
+func initialPhase(ic InitialConditions) Phase {
+	if math.Abs(ic.Angle) > bellyFlopMinAngle {
+		return PhaseFreeFall
+	}
+	return PhaseCatch
+}
+
+// BellyFlopIC zwraca domyślne warunki początkowe belly flopu.
+func BellyFlopIC() InitialConditions {
+	return InitialConditions{X: defaultInitX, Y: defaultInitY, Vx: defaultInitVx, Vy: defaultInitVy, Angle: defaultInitAngle, Fuel: defaultInitFuel}
+}
+
+// VerticalIC zwraca warunki początkowe startu pionowego (bez flipu),
+// używane jako bazowy przypadek scenariuszy strojenia.
+func VerticalIC() InitialConditions {
+	return InitialConditions{X: -100, Y: 1000, Vx: 0, Vy: -100, Angle: 0, Fuel: defaultInitFuel}
+}
+
+// DefaultSessionConfig zwraca domyślną konfigurację sesji.
 func DefaultSessionConfig() SessionConfig {
 	return SessionConfig{
 		Altitude: control.DefaultAltitudeConfig,
@@ -51,8 +86,10 @@ func DefaultSessionConfig() SessionConfig {
 			Vx:    defaultInitVx,
 			Vy:    defaultInitVy,
 			Angle: defaultInitAngle,
+			Fuel:  defaultInitFuel,
 		},
 		Wind: wind.DefaultConfig,
+		Flip: control.DefaultFlipConfig,
 	}
 }
 
@@ -71,6 +108,10 @@ type Session struct {
 	crashed  bool
 	// latInteg: całka błędu Vx regulatora bocznego (człon I); zerowana w resetUnlocked.
 	latInteg float64
+	// phase: bieżąca faza lotu; flipT: czas od zapłonu; flipAngle0: kąt przy zapłonie.
+	phase      Phase
+	flipT      float64
+	flipAngle0 float64
 }
 
 // finite zwraca true tylko dla liczb skończonych (bez NaN i Inf).
@@ -95,88 +136,44 @@ func sanitizeSessionConfig(cfg SessionConfig) (SessionConfig, error) {
 	s := cfg
 	var invalid bool
 
-	// Altitude PD
-	if !finite(s.Altitude.Kp) {
-		s.Altitude.Kp = d.Altitude.Kp
-		invalid = true
+	// fix zamienia NaN/Inf na wartość domyślną (i zaznacza błąd), potem przycina do [lo, hi].
+	fix := func(v *float64, def, lo, hi float64) {
+		if !finite(*v) {
+			*v = def
+			invalid = true
+		}
+		*v = clamp(*v, lo, hi)
 	}
-	if !finite(s.Altitude.Kd) {
-		s.Altitude.Kd = d.Altitude.Kd
-		invalid = true
-	}
-	s.Altitude.Kp = clamp(s.Altitude.Kp, 0, 0.2)
-	s.Altitude.Kd = clamp(s.Altitude.Kd, 0, 1.0)
 
-	// Lateral
-	if !finite(s.Lateral.PosKp) {
-		s.Lateral.PosKp = d.Lateral.PosKp
-		invalid = true
-	}
-	if !finite(s.Lateral.MaxLateralSpeed) {
-		s.Lateral.MaxLateralSpeed = d.Lateral.MaxLateralSpeed
-		invalid = true
-	}
-	if !finite(s.Lateral.VelKp) {
-		s.Lateral.VelKp = d.Lateral.VelKp
-		invalid = true
-	}
-	if !finite(s.Lateral.VelKi) {
-		s.Lateral.VelKi = d.Lateral.VelKi
-		invalid = true
-	}
-	if !finite(s.Lateral.MaxTilt) {
-		s.Lateral.MaxTilt = d.Lateral.MaxTilt
-		invalid = true
-	}
-	s.Lateral.PosKp = clamp(s.Lateral.PosKp, 0, 2.0)
-	s.Lateral.MaxLateralSpeed = clamp(s.Lateral.MaxLateralSpeed, 0, 100.0)
-	s.Lateral.VelKp = clamp(s.Lateral.VelKp, 0, 1.0)
-	s.Lateral.VelKi = clamp(s.Lateral.VelKi, 0, 0.2)
-	s.Lateral.MaxTilt = clamp(s.Lateral.MaxTilt, 0, 0.6)
+	// Zakresy muszą odpowiadać suwakom w web/app.js.
+	fix(&s.Altitude.BrakeAccel, d.Altitude.BrakeAccel, 1, 12)
+	fix(&s.Altitude.Tau, d.Altitude.Tau, 0.3, 3)
+	fix(&s.Altitude.VelKp, d.Altitude.VelKp, 0.5, 6)
 
-	// Attitude
-	if !finite(s.Attitude.Kp) {
-		s.Attitude.Kp = d.Attitude.Kp
-		invalid = true
-	}
-	if !finite(s.Attitude.Kd) {
-		s.Attitude.Kd = d.Attitude.Kd
-		invalid = true
-	}
-	if !finite(s.Attitude.MaxGimbalAngle) {
-		s.Attitude.MaxGimbalAngle = d.Attitude.MaxGimbalAngle
-		invalid = true
-	}
-	s.Attitude.Kp = clamp(s.Attitude.Kp, 0, 10.0)
-	s.Attitude.Kd = clamp(s.Attitude.Kd, 0, 5.0)
-	s.Attitude.MaxGimbalAngle = clamp(s.Attitude.MaxGimbalAngle, 0, rocket.DefaultMaxGimbalAngle)
+	fix(&s.Lateral.PosKp, d.Lateral.PosKp, 0, 0.5)
+	fix(&s.Lateral.MaxLateralSpeed, d.Lateral.MaxLateralSpeed, 10, 100)
+	fix(&s.Lateral.BrakeAccel, d.Lateral.BrakeAccel, 0, 5)
+	fix(&s.Lateral.VelKp, d.Lateral.VelKp, 0, 0.08)
+	fix(&s.Lateral.VelKi, d.Lateral.VelKi, 0, 0.008)
+	fix(&s.Lateral.IntegZone, d.Lateral.IntegZone, 0.1, 4)
+	fix(&s.Lateral.MaxTilt, d.Lateral.MaxTilt, 0.1, 0.8)
 
-	// Initial Conditions
-	if !finite(s.IC.X) {
-		s.IC.X = d.IC.X
-		invalid = true
-	}
-	if !finite(s.IC.Y) {
-		s.IC.Y = d.IC.Y
-		invalid = true
-	}
-	if !finite(s.IC.Vx) {
-		s.IC.Vx = d.IC.Vx
-		invalid = true
-	}
-	if !finite(s.IC.Vy) {
-		s.IC.Vy = d.IC.Vy
-		invalid = true
-	}
-	if !finite(s.IC.Angle) {
-		s.IC.Angle = d.IC.Angle
-		invalid = true
-	}
-	s.IC.X = clamp(s.IC.X, -1000, 1000)
-	s.IC.Y = clamp(s.IC.Y, 10, 5000)
-	s.IC.Vx = clamp(s.IC.Vx, -500, 500)
-	s.IC.Vy = clamp(s.IC.Vy, -500, 100)
-	s.IC.Angle = clamp(s.IC.Angle, -0.6, 0.6)
+	fix(&s.Attitude.Kp, d.Attitude.Kp, 0, 7)
+	fix(&s.Attitude.Kd, d.Attitude.Kd, 0, 6)
+	fix(&s.Attitude.MaxGimbalAngle, d.Attitude.MaxGimbalAngle, 0.1, rocket.DefaultMaxGimbalAngle)
+
+	fix(&s.IC.X, d.IC.X, -200, 200)
+	fix(&s.IC.Y, d.IC.Y, 200, 2000)
+	fix(&s.IC.Vx, d.IC.Vx, -50, 50)
+	fix(&s.IC.Vy, d.IC.Vy, -200, 0)
+	fix(&s.IC.Angle, d.IC.Angle, -math.Pi/2, math.Pi/2)
+	fix(&s.IC.Fuel, d.IC.Fuel, 5000, 40000)
+
+	fix(&s.Flip.IgnitionAltitude, d.Flip.IgnitionAltitude, 300, 1000)
+	fix(&s.Flip.Duration, d.Flip.Duration, 1.5, 5)
+	fix(&s.Flip.Throttle, d.Flip.Throttle, 0.4, 0.8)
+	fix(&s.Flip.MaxGimbal, d.Flip.MaxGimbal, rocket.DefaultMaxGimbalAngle, 0.6)
+	fix(&s.Flip.HandoffAngle, d.Flip.HandoffAngle, 0.05, 0.5)
 
 	// Wind
 	if !wind.ValidType(s.Wind.Type) {
@@ -191,7 +188,7 @@ func sanitizeSessionConfig(cfg SessionConfig) (SessionConfig, error) {
 		s.Wind.GustPeriod = d.Wind.GustPeriod
 		invalid = true
 	}
-	s.Wind.Speed = clamp(s.Wind.Speed, -30, 30)
+	s.Wind.Speed = clamp(s.Wind.Speed, -15, 15)
 	s.Wind.GustPeriod = clamp(s.Wind.GustPeriod, 2, 60)
 
 	if invalid {
@@ -206,6 +203,7 @@ func newRocket(ic InitialConditions) *rocket.Rocket {
 	vel := vec.Vec2{X: ic.Vx, Y: ic.Vy}
 	r := rocket.NewStarship(pos, vel)
 	r.Angle = ic.Angle
+	r.Fuel = ic.Fuel
 	return r
 }
 
@@ -219,8 +217,9 @@ func (s *Session) applyWindUnlocked() {
 func NewSession() *Session {
 	cfg := DefaultSessionConfig()
 	s := &Session{
-		r:   newRocket(cfg.IC),
-		cfg: cfg,
+		r:     newRocket(cfg.IC),
+		cfg:   cfg,
+		phase: initialPhase(cfg.IC),
 	}
 	s.applyWindUnlocked() // telemetria przed startem zgodna z konfiguracją
 	return s
@@ -237,6 +236,9 @@ func (s *Session) resetUnlocked() {
 	s.caught = false
 	s.crashed = false
 	s.latInteg = 0
+	s.phase = initialPhase(s.cfg.IC)
+	s.flipT = 0
+	s.flipAngle0 = 0
 	s.applyWindUnlocked() // t=0 i nowa rakieta → świeży wiatr
 }
 
@@ -270,7 +272,7 @@ func (s *Session) Reset() {
 func (s *Session) State() StateMsg {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return Snapshot(s.r, s.t, s.catching, s.caught, s.crashed)
+	return Snapshot(s.r, s.t, s.phase, s.catching, s.caught, s.crashed)
 }
 
 // Config zwraca aktualną konfigurację sesji.
@@ -310,15 +312,15 @@ func (s *Session) Tick(dt float64) {
 	}
 
 	r := s.r
-	cfg := s.cfg
 	// Regulatory i Step działają aż do caught — także podczas zamykania ramion.
-	r.Throttle = control.AltitudeThrottle(
-		r.Pos.Y, r.Vel.Y, rocket.TowerHeight,
-		r.Mass(), r.MaxThrust, r.Angle, dt, cfg.Altitude,
-	)
-	desiredVx := control.LateralDesiredVx(r.Pos.X, cfg.Lateral)
-	r.AngleCmd, s.latInteg = control.LateralAngleFromVx(r.Vel.X, desiredVx, s.latInteg, dt, cfg.Lateral)
-	r.GimbalCmd = control.AttitudeGimbal(r.Angle, r.AngleCmd, r.AngularVel, cfg.Attitude)
+	switch s.phase {
+	case PhaseFreeFall:
+		s.controlFreeFall()
+	case PhaseFlip:
+		s.controlFlip(dt)
+	default:
+		s.controlCatch(dt)
+	}
 	s.applyWindUnlocked() // wiatr dla aktualnych t i Pos.Y, przed całkowaniem
 	r.Step(dt)
 	s.t += dt
@@ -343,6 +345,53 @@ func (s *Session) Tick(dt float64) {
 		s.catching = false
 		s.hold = 0
 	}
+}
+
+// controlFreeFall wyłącza silniki i przełącza na flip po zejściu
+// do Flip.IgnitionAltitude. Wywołujący musi trzymać s.mu.
+func (s *Session) controlFreeFall() {
+	r := s.r
+	r.Throttle = 0
+	r.GimbalCmd = 0
+	r.AngleCmd = r.Angle
+	if r.Pos.Y <= s.cfg.Flip.IgnitionAltitude {
+		s.phase = PhaseFlip
+		s.flipT = 0
+		s.flipAngle0 = r.Angle
+	}
+}
+
+// controlFlip prowadzi rampę kąta przy stałej przepustnicy i limicie gimbala
+// Flip.MaxGimbal; po FlipDone przełącza na catch. Wywołujący musi trzymać s.mu.
+func (s *Session) controlFlip(dt float64) {
+	r := s.r
+	fc := s.cfg.Flip
+	att := s.cfg.Attitude
+	att.MaxGimbalAngle = fc.MaxGimbal
+	r.MaxGimbal = fc.MaxGimbal
+	r.Throttle = fc.Throttle
+	r.AngleCmd = control.FlipAngleCmd(s.flipAngle0, s.flipT, fc)
+	r.GimbalCmd = control.AttitudeGimbal(r.Angle, r.AngleCmd, r.AngularVel, r.GimbalAuthority(), att)
+	s.flipT += dt
+	if control.FlipDone(r.Angle, fc) {
+		s.phase = PhaseCatch
+		s.latInteg = 0
+		r.MaxGimbal = rocket.DefaultMaxGimbalAngle
+	}
+}
+
+// controlCatch łączy regulatory wysokości (przepustnica), boczny (kąt zadany)
+// i postawy (gimbal). Wywołujący musi trzymać s.mu.
+func (s *Session) controlCatch(dt float64) {
+	r := s.r
+	cfg := s.cfg
+	r.Throttle = control.AltitudeThrottle(
+		r.Pos.Y, r.Vel.Y, rocket.TowerHeight,
+		r.Mass(), r.MaxThrust, r.Angle, dt, cfg.Altitude,
+	)
+	desiredVx := control.LateralDesiredVx(r.Pos.X, cfg.Lateral)
+	r.AngleCmd, s.latInteg = control.LateralAngleFromVx(r.Vel.X, desiredVx, s.latInteg, dt, cfg.Lateral)
+	r.GimbalCmd = control.AttitudeGimbal(r.Angle, r.AngleCmd, r.AngularVel, r.GimbalAuthority(), cfg.Attitude)
 }
 
 // Run wywołuje Tick co dt

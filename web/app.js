@@ -25,6 +25,10 @@ document.body.appendChild(renderer.domElement);
 
 // Obracanie/zoom myszką wokół punktu, na który patrzy kamera (target).
 const controls = new OrbitControls(camera, renderer.domElement);
+// needsRender: rysujemy scenę tylko, gdy coś się zmieniło (nowy stan, kamera,
+// ruch ramion, płomień). Bez tego pauza mieliła GPU na pełnych FPS.
+let needsRender = true;
+controls.addEventListener("change", () => { needsRender = true; });
 controls.target.set(0, 100, 0);
 controls.minDistance = 50;
 controls.maxDistance = 2000;
@@ -219,8 +223,10 @@ scene.add(armA, armB);
 // armK: 0 = otwarte, 1 = zamknięte. Zamyka się przez ARM_CLOSE_TIME po złapaniu.
 let armK = 0;
 function updateArms(dt, caught) {
+  const prevK = armK;
   armK += caught ? dt / ARM_CLOSE_TIME : -dt / 1.5;
   armK = THREE.MathUtils.clamp(armK, 0, 1);
+  if (armK !== prevK) needsRender = true;
   const e = armK * armK * (3 - 2 * armK); // smoothstep: łagodny start i stop
   const a = ARM_OPEN * (1 - e);
   armA.rotation.y = a;
@@ -362,6 +368,7 @@ new GLTFLoader().load(
     rocket.remove(body, nose);
     body.geometry.dispose();
     nose.geometry.dispose();
+    needsRender = true;
     console.log(
       "starship.glb size (m):",
       size.x.toFixed(1), size.y.toFixed(1), size.z.toFixed(1),
@@ -382,17 +389,26 @@ function fmtNum(v, decimals, width) {
   return signed.padStart(width, " ");
 }
 
+// PHASE_LABELS: nazwy faz z server.Phase (freefall | flip | catch).
+const PHASE_LABELS = { freefall: "spadek", flip: "flip", catch: "chwyt" };
+
+// RAD2DEG: serwer liczy w radianach, UI pokazuje stopnie.
+const RAD2DEG = 180 / Math.PI;
+// DEG_KEYS: sygnały w radianach, które na wykresach przeliczamy na stopnie.
+const DEG_KEYS = new Set(["angle", "angularVel", "gimbal"]);
+
 // LIVE_FIELDS: label = lista checkboxów; fmt = krótki symbol na pasku (stała szerokość).
 const LIVE_FIELDS = [
   { key: "t", label: "Czas (t)", width: 12, fmt: (s) => `t =${fmtNum(s.t, 1, 6)} s` },
+  { key: "phase", label: "Faza lotu", width: 14, fmt: (s) => `faza: ${(PHASE_LABELS[s.phase] ?? s.phase ?? "-").padEnd(6)}` },
   { key: "x", label: "Pozycja X", width: 14, fmt: (s) => `X =${fmtNum(s.x, 1, 8)} m` },
   { key: "y", label: "Wysokość Y", width: 14, fmt: (s) => `Y =${fmtNum(s.y, 1, 8)} m` },
   { key: "vx", label: "Prędkość Vx", width: 17, fmt: (s) => `Vx =${fmtNum(s.vx, 1, 7)} m/s` },
   { key: "vy", label: "Prędkość Vy", width: 17, fmt: (s) => `Vy =${fmtNum(s.vy, 1, 7)} m/s` },
   { key: "speed", label: "Prędkość |V|", width: 18, fmt: (s) => `|V| =${fmtNum(s.speed, 1, 7)} m/s` },
-  { key: "angle", label: "Pochylenie θ", width: 15, fmt: (s) => `θ =${fmtNum(s.angle, 3, 7)} rad` },
-  { key: "angularVel", label: "Prędkość kątowa ω", width: 17, fmt: (s) => `ω =${fmtNum(s.angularVel, 3, 7)} rad/s` },
-  { key: "gimbal", label: "Gimbal δg", width: 16, fmt: (s) => `δg =${fmtNum(s.gimbal, 3, 7)} rad` },
+  { key: "angle", label: "Pochylenie θ", width: 15, fmt: (s) => `θ =${fmtNum(s.angle * RAD2DEG, 1, 6)} °` },
+  { key: "angularVel", label: "Prędkość kątowa ω", width: 17, fmt: (s) => `ω =${fmtNum(s.angularVel * RAD2DEG, 1, 6)} °/s` },
+  { key: "gimbal", label: "Gimbal δg", width: 16, fmt: (s) => `δg =${fmtNum(s.gimbal * RAD2DEG, 1, 5)} °` },
   { key: "throttle", label: "Przepustnica", width: 14, fmt: (s) => `thr =${fmtNum(s.throttle * 100, 0, 4)} %` },
   { key: "fuel", label: "Paliwo", width: 16, fmt: (s) => `m_f =${fmtNum(s.fuel, 0, 6)} kg` },
   { key: "fd", label: "Opór Fd", width: 14, fmt: (s) => `Fd =${fmtNum(s.fd, 0, 7)} N` },
@@ -404,7 +420,7 @@ const LIVE_FIELDS = [
 
 // Domyślnie włączone: kinematyka + sterowanie + paliwo (bez Cd/Cl/Fd/Fl).
 const DEFAULT_LIVE = new Set([
-  "t", "x", "y", "vx", "vy", "angle", "gimbal", "throttle", "fuel",
+  "t", "phase", "x", "y", "vx", "vy", "angle", "gimbal", "fuel",
 ]);
 
 const uiState = {
@@ -498,7 +514,7 @@ const chartStore = {
     const row = {};
     for (const k of CHART_KEYS) {
       const v = s[k];
-      row[k] = typeof v === "number" && Number.isFinite(v) ? v : 0;
+      row[k] = typeof v === "number" && Number.isFinite(v) ? (DEG_KEYS.has(k) ? v * RAD2DEG : v) : 0;
     }
     this.samples.push(row);
     const tMin = s.t - CHART_WINDOW;
@@ -536,8 +552,8 @@ const CHART_PRESETS = [
     title: "Pochylenie / TVC",
     // Stock: θ + δg; ω dostępne we własnym Y(X) / telemetrii.
     series: [
-      { key: "angle", label: "Pochylenie θ [rad]" },
-      { key: "gimbal", label: "Gimbal δg [rad]" },
+      { key: "angle", label: "Pochylenie θ [°]" },
+      { key: "gimbal", label: "Gimbal δg [°]" },
     ],
   },
   {
@@ -569,9 +585,9 @@ const SIGNAL_OPTIONS = [
   { key: "vx", label: "Prędkość Vx [m/s]" },
   { key: "vy", label: "Prędkość Vy [m/s]" },
   { key: "speed", label: "Prędkość |V| [m/s]" },
-  { key: "angle", label: "Pochylenie θ [rad]" },
-  { key: "angularVel", label: "Prędkość kątowa ω [rad/s]" },
-  { key: "gimbal", label: "Gimbal δg [rad]" },
+  { key: "angle", label: "Pochylenie θ [°]" },
+  { key: "angularVel", label: "Prędkość kątowa ω [°/s]" },
+  { key: "gimbal", label: "Gimbal δg [°]" },
   { key: "throttle", label: "Przepustnica [-]" },
   { key: "fd", label: "Opór Fd [N]" },
   { key: "fl", label: "Nośna Fl [N]" },
@@ -1218,6 +1234,12 @@ function follow(pos) {
   controls.target.copy(pos);
 }
 
+// Wykresy (canvas 2D, pełne przerysowanie) odświeżamy najwyżej co CHART_INTERVAL_MS,
+// a nie przy każdej wiadomości WS (60 Hz).
+const CHART_INTERVAL_MS = 100;
+let chartsDirty = true;
+let lastChartDraw = 0;
+
 let lastT = performance.now();
 function animate() {
   requestAnimationFrame(animate);
@@ -1240,13 +1262,22 @@ function animate() {
     flameCore.position.y = -0.5 * coreLen;
     flameGroup.rotation.z = -latest.gimbal;
     updatePlume(dt, th);
+    if (on) needsRender = true; // płomień animuje się sam (cząstki)
 
     follow(rocket.position);
   }
   updateArms(dt, !!(latest?.catching || latest?.caught));
 
   controls.update();
-  renderer.render(scene, camera);
+  if (chartsDirty && now - lastChartDraw >= CHART_INTERVAL_MS) {
+    drawCharts();
+    chartsDirty = false;
+    lastChartDraw = now;
+  }
+  if (needsRender) {
+    renderer.render(scene, camera);
+    needsRender = false;
+  }
 }
 animate();
 
@@ -1254,17 +1285,28 @@ window.addEventListener("resize", () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
+  needsRender = true;
 });
 
 // ---------- Konfiguracja: suwaki gains + IC (Zastosuj / Przywróć domyślne przez WS) ----------
 // DEFAULT_PARAMS musi być zgodne z server.DefaultSessionConfig() w Go.
 const DEFAULT_PARAMS = {
-  altitude: { kp: 0.021, kd: 0.12 },
-  lateral: { posKp: 0.16, maxLateralSpeed: 37, velKp: 0.07, velKi: 0.014, maxTilt: 0.37 },
-  attitude: { kp: 3.0, kd: 1.9, maxGimbalAngle: 0.26 },
-  ic: { x: -100, y: 1000, vx: 0, vy: -100, angle: 0 },
+  altitude: { brakeAccel: 4.8, tau: 0.92, velKp: 5.19 },
+  lateral: {
+    posKp: 0.3,
+    maxLateralSpeed: 99,
+    brakeAccel: 4.98,
+    velKp: 0.0358,
+    velKi: 0.0022,
+    integZone: 3.62,
+    maxTilt: 0.8,
+  },
+  attitude: { kp: 3.28, kd: 2.96, maxGimbalAngle: 0.4 },
+  ic: { x: 100, y: 1000, vx: 0, vy: -100, angle: -1.5708, fuel: 15000 }, // = server.defaultInit* (start pod belly flop)
   wind: { type: "constant", speed: 0, gustPeriod: 10 }, // = wind.DefaultConfig
+  flip: { ignitionAltitude: 600, duration: 1.5, throttle: 0.45, maxGimbal: 0.58, handoffAngle: 0.07 }, // = control.DefaultFlipConfig
 };
+
 
 // PARAM_SECTIONS: dwa zamykane foldy — Regulatory (gains) i Warunki początkowe (IC).
 // Zakresy suwaków jak sanitizeSessionConfig w Go.
@@ -1274,30 +1316,44 @@ const PARAM_SECTIONS = [
     groups: [
       {
         // AltitudeThrottle → przepustnica (nie siła ciągu w N).
-        group: "Wysokość (PD)",
+        group: "Wysokość (landing burn)",
         fields: [
-          { path: ["altitude", "kp"], label: "Kp wysokości Y", min: 0, max: 0.2, step: 0.001 },
-          { path: ["altitude", "kd"], label: "Kd wysokości Y", min: 0, max: 1, step: 0.01 },
+          { path: ["altitude", "brakeAccel"], label: "Hamowanie Y a [m/s²]", min: 1, max: 12, step: 0.1 },
+          { path: ["altitude", "tau"], label: "Stała dojścia τ [s]", min: 0.3, max: 3, step: 0.01 },
+          { path: ["altitude", "velKp"], label: "Kp prędkości Vy [1/s]", min: 0.5, max: 6, step: 0.01 },
         ],
       },
       {
         // Lateral: X → Vx_des → θ_cmd (nie „regulator pochylenia”).
         group: "Pozycja boczna",
         fields: [
-          { path: ["lateral", "posKp"], label: "Kp pozycji X", min: 0, max: 2, step: 0.01 },
-          { path: ["lateral", "maxLateralSpeed"], label: "Max |Vx| [m/s]", min: 0, max: 100, step: 1 },
-          { path: ["lateral", "velKp"], label: "Kp prędkości Vx", min: 0, max: 1, step: 0.01 },
-          { path: ["lateral", "velKi"], label: "Ki prędkości Vx", min: 0, max: 0.05, step: 0.001 },
-          { path: ["lateral", "maxTilt"], label: "Max θ_cmd [rad]", min: 0, max: 0.6, step: 0.01 },
+          { path: ["lateral", "posKp"], label: "Kp pozycji X", min: 0, max: 0.5, step: 0.01 },
+          { path: ["lateral", "maxLateralSpeed"], label: "Max |Vx| [m/s]", min: 10, max: 100, step: 1 },
+          { path: ["lateral", "brakeAccel"], label: "Hamowanie X [m/s²]", min: 0, max: 5, step: 0.01 },
+          { path: ["lateral", "velKp"], label: "Kp prędkości Vx", min: 0, max: 0.08, step: 0.0001 },
+          { path: ["lateral", "velKi"], label: "Ki prędkości Vx", min: 0, max: 0.008, step: 0.0001 },
+          { path: ["lateral", "integZone"], label: "Strefa całki |e_Vx| [m/s]", min: 0.1, max: 4, step: 0.01 },
+          { path: ["lateral", "maxTilt"], label: "Max θ_cmd [rad]", min: 0.1, max: 0.8, step: 0.01 },
         ],
       },
       {
-        // Attitude: błąd θ → δg (TVC).
+        // Attitude: błąd θ → żądane ε → δg = asin(ε·I/(T·L)) (TVC).
         group: "Pochylenie / TVC (PD)",
         fields: [
-          { path: ["attitude", "kp"], label: "Kp pochylenia θ", min: 0, max: 10, step: 0.1 },
-          { path: ["attitude", "kd"], label: "Kd pochylenia θ", min: 0, max: 5, step: 0.1 },
-          { path: ["attitude", "maxGimbalAngle"], label: "Max gimbal δg [rad]", min: 0, max: 0.26, step: 0.01 },
+          { path: ["attitude", "kp"], label: "Kp pochylenia θ [1/s²]", min: 0, max: 7, step: 0.01 },
+          { path: ["attitude", "kd"], label: "Kd pochylenia θ [1/s]", min: 0, max: 6, step: 0.01 },
+          { path: ["attitude", "maxGimbalAngle"], label: "Max gimbal δg [rad]", min: 0.1, max: 0.4, step: 0.01 },
+        ],
+      },
+      {
+        // Flip: działa tylko przy |θ₀| > 0.6 rad (start w fazie swobodnego spadku).
+        group: "Belly flop (flip)",
+        fields: [
+          { path: ["flip", "ignitionAltitude"], label: "Wysokość zapłonu [m]", min: 300, max: 1000, step: 1 },
+          { path: ["flip", "duration"], label: "Czas flipu [s]", min: 1.5, max: 5, step: 0.01 },
+          { path: ["flip", "throttle"], label: "Przepustnica flipu", min: 0.4, max: 0.8, step: 0.01 },
+          { path: ["flip", "maxGimbal"], label: "Max gimbal flipu [rad]", min: 0.4, max: 0.6, step: 0.01 },
+          { path: ["flip", "handoffAngle"], label: "Kąt przekazania |θ| [rad]", min: 0.05, max: 0.5, step: 0.01 },
         ],
       },
     ],
@@ -1308,11 +1364,12 @@ const PARAM_SECTIONS = [
       {
         group: "Warunki początkowe",
         fields: [
-          { path: ["ic", "x"], label: "Pozycja X₀ [m]", min: -1000, max: 1000, step: 1 },
-          { path: ["ic", "y"], label: "Wysokość Y₀ [m]", min: 10, max: 5000, step: 10 },
-          { path: ["ic", "vx"], label: "Prędkość Vx₀ [m/s]", min: -500, max: 500, step: 1 },
-          { path: ["ic", "vy"], label: "Prędkość Vy₀ [m/s]", min: -500, max: 100, step: 1 },
-          { path: ["ic", "angle"], label: "Pochylenie θ₀ [rad]", min: -0.6, max: 0.6, step: 0.01 },
+          { path: ["ic", "x"], label: "Pozycja X₀ [m]", min: -200, max: 200, step: 1 },
+          { path: ["ic", "y"], label: "Wysokość Y₀ [m]", min: 200, max: 2000, step: 10 },
+          { path: ["ic", "vx"], label: "Prędkość Vx₀ [m/s]", min: -50, max: 50, step: 1 },
+          { path: ["ic", "vy"], label: "Prędkość Vy₀ [m/s]", min: -200, max: 0, step: 1 },
+          { path: ["ic", "angle"], label: "Pochylenie θ₀ [rad]", min: -1.5708, max: 1.5708, step: 0.01 },
+          { path: ["ic", "fuel"], label: "Paliwo [kg]", min: 5000, max: 40000, step: 100 },
         ],
       },
     ],
@@ -1388,16 +1445,24 @@ for (const section of PARAM_SECTIONS) {
   body.className = "param-fold-body";
 
   for (const group of section.groups) {
-    const box = document.createElement("div");
-    box.className = "param-group";
-    // Przy jednej grupie w sekcji pomijamy zbędny nagłówek h4.
+    // Przy wielu grupach każda jest osobnym, zwiniętym panelem (drugi poziom).
     if (section.groups.length > 1) {
-      const h = document.createElement("h4");
-      h.textContent = group.group;
-      box.appendChild(h);
+      const sub = document.createElement("details");
+      sub.className = "param-fold param-subfold";
+      const subSum = document.createElement("summary");
+      subSum.textContent = group.group;
+      sub.appendChild(subSum);
+      const box = document.createElement("div");
+      box.className = "param-fold-body";
+      for (const f of group.fields) addParamRow(box, f);
+      sub.appendChild(box);
+      body.appendChild(sub);
+    } else {
+      const box = document.createElement("div");
+      box.className = "param-group";
+      for (const f of group.fields) addParamRow(box, f);
+      body.appendChild(box);
     }
-    for (const f of group.fields) addParamRow(box, f);
-    body.appendChild(box);
   }
 
   fold.appendChild(body);
@@ -1455,7 +1520,7 @@ windRoot.appendChild(windTypeRow);
 // Pola liczbowe używają tego samego addParamRow co Konfiguracja.
 const windBox = document.createElement("div");
 windBox.className = "param-group";
-addParamRow(windBox, { path: ["wind", "speed"], label: "Prędkość wiatru S [m/s]", min: -30, max: 30, step: 0.5 });
+addParamRow(windBox, { path: ["wind", "speed"], label: "Prędkość wiatru S [m/s]", min: -15, max: 15, step: 0.5 });
 addParamRow(windBox, { path: ["wind", "gustPeriod"], label: "Okres porywu T [s]", min: 2, max: 60, step: 1 });
 windRoot.appendChild(windBox);
 
@@ -1498,11 +1563,17 @@ ws.onopen = () => {
   liveBar.textContent = "Połączono z serwerem";
 };
 
+// Serwer wysyła stan 60×/s także w pauzie; identyczną wiadomość (ten sam JSON)
+// pomijamy, żeby nie przerysowywać HUD, wykresów i sceny bez potrzeby.
+let lastRaw = "";
 ws.onmessage = (e) => {
+  if (e.data === lastRaw) return;
+  lastRaw = e.data;
   latest = JSON.parse(e.data);
   updateHud(latest);
   chartStore.push(latest);
-  drawCharts();
+  chartsDirty = true;
+  needsRender = true;
 };
 
 ws.onclose = () => {

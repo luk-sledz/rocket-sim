@@ -3,22 +3,25 @@ package control
 import "math"
 
 const (
-	DefaultKp = 0.021 // ile „dokręcić” Throttle na 1 m błędu
-	DefaultKd = 0.12  // ile „dokręcić” Throttle na 1 m/s prędkości
-	g         = 9.81  // przyspieszenie ziemskie
+	DefaultBrakeAccel = 4.8  // m/s²
+	DefaultAltTau     = 0.92 // s
+	DefaultAltVelKp   = 5.19 // 1/s
+	g                 = 9.81 // m/s²
+	minHoverCos       = 0.5  // dolny limit cos θ w kompensacji pochylenia
 )
 
-// AltitudeConfig trzyma wzmocnienia regulatora wysokości (PD).
-// Kp odpowiada za reakcję na błąd wysokości, a Kd za tłumienie prędkości pionowej.
+// AltitudeConfig trzyma parametry regulatora wysokości.
 type AltitudeConfig struct {
-	Kp float64 `json:"kp"` // człon proporcjonalny od błędu wysokości [1/m]
-	Kd float64 `json:"kd"` // człon różniczkujący od prędkości pionowej [s/m]
+	BrakeAccel float64 `json:"brakeAccel"` // opóźnienie profilu hamowania [m/s²]
+	Tau        float64 `json:"tau"`        // stała czasowa dojścia do celu [s]
+	VelKp      float64 `json:"velKp"`      // wzmocnienie błędu prędkości pionowej [1/s]
 }
 
 // DefaultAltitudeConfig to domyślna konfiguracja regulatora wysokości.
 var DefaultAltitudeConfig = AltitudeConfig{
-	Kp: DefaultKp,
-	Kd: DefaultKd,
+	BrakeAccel: DefaultBrakeAccel,
+	Tau:        DefaultAltTau,
+	VelKp:      DefaultAltVelKp,
 }
 
 // clamp01 ogranicza zadanie przepustnicy do fizycznego zakresu [0, 1].
@@ -32,20 +35,27 @@ func clamp01(x float64) float64 {
 	return x
 }
 
-// AltitudeThrottle liczy zadanie przepustnicy dla pętli wysokości.
-//
-// posY, velY to stan rakiety; target to wysokość docelowa; mass i maxThrust
-// są potrzebne do wyznaczenia "hover throttle"; angle kompensuje spadek
-// składowej pionowej ciągu przy pochyleniu; cfg to wzmocnienia PD.
-//
-// Równanie: u = hover + Kp*err - Kd*velY, wynik ograniczony do [0, 1].
+// AltitudeDesiredVy zwraca zadaną prędkość pionową:
+// v_des = −sign(e)·min(√(2·a·|e|), |e|/τ), e = posY − target.
+func AltitudeDesiredVy(posY, target float64, cfg AltitudeConfig) float64 {
+	e := posY - target
+	d := math.Abs(e)
+	v := d / math.Max(cfg.Tau, 1e-3)
+	if cfg.BrakeAccel > 0 {
+		v = math.Min(v, math.Sqrt(2*cfg.BrakeAccel*d))
+	}
+	return -math.Copysign(v, e)
+}
+
+// AltitudeThrottle zwraca przepustnicę w [0, 1]:
+// a_cmd = g + VelKp·(v_des − velY), u = m·a_cmd / (T·max(cos θ, minHoverCos)).
+// Parametr dt jest nieużywany (regulator bezstanowy).
 func AltitudeThrottle(
 	posY, velY, target, mass, maxThrust, angle, dt float64,
 	cfg AltitudeConfig,
 ) float64 {
 	_ = dt
-	hover := mass * g / (maxThrust * math.Cos(angle))
-	err := target - posY
-	u := hover + cfg.Kp*err - cfg.Kd*velY
-	return clamp01(u)
+	vDes := AltitudeDesiredVy(posY, target, cfg)
+	acc := g + cfg.VelKp*(vDes-velY)
+	return clamp01(mass * acc / (maxThrust * math.Max(math.Cos(angle), minHoverCos)))
 }

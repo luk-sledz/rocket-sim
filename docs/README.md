@@ -1,5 +1,54 @@
-# Dokumentacja rocket-sim
+# rocket-sim — dokumentacja
 
-- Wizualizacja webowa: `./run-web.sh` (serwer + przeglądarka) albo `go run ./cmd/web` → http://localhost:8080. Start / Pauza / Reset w przeglądarce; fizyka i sterowanie w Go, frontend w `web/`.
-- Regulator boczny (P → PI, anti-windup): [`control/lateral.md`](control/lateral.md).
-- Wiatr: [`physics/wind.md`](physics/wind.md); aerodynamika: [`physics/aero.md`](physics/aero.md).
+Symulacja 2D lądowania drugiego stopnia Starship z przechwyceniem przez ramiona wieży (soft catch). Lot zaczyna się w pozycji poziomej (belly flop), po zapłonie silników rakieta obraca się do pionu, a następnie kaskada regulatorów doprowadza ją do okna chwytu na wysokości ramion.
+
+## Uruchomienie
+
+```bash
+./run-web.sh          # serwer + przeglądarka
+go run ./cmd/web      # sam serwer, http://localhost:8080
+go run ./cmd/simulator  # przebieg w terminalu (bez UI)
+```
+
+## Architektura
+
+| Warstwa | Pakiet | Odpowiedzialność |
+|---|---|---|
+| Model obiektu | `internal/rocket` | Dynamika 2D: ciąg z TVC, aerodynamika, zużycie paliwa, kryteria chwytu |
+| Wiatr | `internal/wind` | Deterministyczny model wiatru bocznego \(W_x(t, h)\) |
+| Sterowanie | `internal/control` | Bezstanowe funkcje regulatorów; parametry przekazywane w strukturach konfiguracji |
+| Sesja | `internal/server` | Maszyna stanów faz lotu, stan regulatorów, walidacja konfiguracji, WebSocket |
+| Wizualizacja | `cmd/web`, `web/` | Three.js, wykresy i panel parametrów (bez narzędzi budowania) |
+
+Regulatory nie mają dostępu do modelu wiatru ani aerodynamiki — obie wielkości są dla nich zakłóceniami. Jedyną informacją o obiekcie, z której korzystają, są masa, maksymalny ciąg i autorytet gimbala \(T L / I\).
+
+Wartości domyślne są zdefiniowane w Go (`server.DefaultSessionConfig`); `DEFAULT_PARAMS` w `web/app.js` musi im odpowiadać, a zakresy suwaków — zakresom w `sanitizeSessionConfig`.
+
+## Parametry modelu
+
+| Wielkość | Wartość |
+|---|---|
+| Masa sucha | 120 t |
+| Paliwo (domyślnie) | 15 t |
+| Ciąg maksymalny | 3 × 2.3 MN |
+| Isp | 330 s |
+| Moment bezwładności | 2.5·10⁷ kg·m² |
+| Ramię dyszy względem środka masy | 15 m |
+| Limit gimbala / prędkość gimbala | 0.4 rad / 1.5 rad/s |
+| Wysokość ramion wieży | 125 m |
+
+Okno chwytu: \(|X| \le 5\) m, \(|Y - 125| \le 1.5\) m, \(|V_y| \le 1\) m/s, utrzymane przez 3 s.
+
+## Spis treści
+
+- Sterowanie
+  - [Przegląd i fazy lotu](control/README.md)
+  - [Regulator wysokości](control/altitude.md)
+  - [Regulator boczny](control/lateral.md)
+  - [Regulator postawy](control/attitude.md)
+  - [Belly flop i flip](control/bellyflop.md)
+  - [Strojenie i wyniki](control/tuning.md)
+- Fizyka
+  - [Aerodynamika](physics/aero.md)
+  - [Wiatr](physics/wind.md)
+- [Bibliografia](refs/README.md)

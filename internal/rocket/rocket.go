@@ -18,8 +18,8 @@ const (
 	DefaultIsp            = 330.0     // s — impuls właściwy (Raptor, atmosfera)
 	DefaultInertia        = 2.5e7     // kg·m² ≈ m·L²/12; m ~ 120 t, L ~ 50 m (przybliżenie)
 	DefaultLeverArm       = 15.0      // m — odległość od środka masy do dyszy
-	DefaultMaxGimbalAngle = 0.26      // rad (≈ 15°) — limit wychylenia gimbala (Raptor: ±15°)
-	DefaultMaxGimbalRate  = 1.0       // rad/s — maksymalna prędkość kątowa gimbala
+	DefaultMaxGimbalAngle = 0.4       // rad (≈ 23°) — limit gimbala; powyżej Raptora (±15°), kompensuje brak RCS i klap
+	DefaultMaxGimbalRate  = 1.5       // rad/s — maksymalna prędkość kątowa gimbala
 
 	// Rakieta — aerodynamika
 	DefaultDragCd   = 1.0  // Cd przy α = 0 (opór osiowy przy napływie od spodu rakiety)
@@ -28,7 +28,7 @@ const (
 
 	// Wieża chwytająca (Mechazilla) — geometria i kryteria przechwytu
 	TowerHeight          = 125.0 // m — wysokość ramion wieży chwytającej (wieża 140 m)
-	DefaultCatchTolX     = 5   // m — tolerancja pozycji w osi X podczas przechwytu
+	DefaultCatchTolX     = 5     // m — tolerancja pozycji w osi X podczas przechwytu
 	DefaultCatchTolY     = 1.5   // m — tolerancja pozycji w osi Y podczas przechwytu
 	DefaultCatchMaxSpeed = 1.0   // m/s — maksymalna dopuszczalna prędkość opadania |Vel.Y|
 	CatchHoldTime        = 3.0   // s — czas ciągłego przebywania w oknie do catch (ramiona się zamykają)
@@ -50,6 +50,7 @@ type Rocket struct {
 	Inertia     float64  // I
 	LeverArm    float64  // L — dźwignia od środka masy do dyszy
 	GimbalCmd   float64  // żądany kąt gimbala [rad]
+	MaxGimbal   float64  // limit |GimbalAngle| [rad]
 	DragCd      float64  // współczynnik oporu Cd
 	DragCd90    float64  // Cd przy napływie z boku (α = π/2)
 	DragArea    float64  // powierzchnia odniesienia A [m²]
@@ -92,6 +93,7 @@ func New(pos, vel vec.Vec2, dryMass, fuel, maxThrust, isp float64) *Rocket {
 		Angle:     0, // start rakieta pionowo
 		Inertia:   DefaultInertia,
 		LeverArm:  DefaultLeverArm,
+		MaxGimbal: DefaultMaxGimbalAngle,
 		DragCd:    DefaultDragCd,
 		DragCd90:  DefaultDragCd90,
 		DragArea:  DefaultDragArea,
@@ -106,6 +108,15 @@ func NewStarship(pos, vel vec.Vec2) *Rocket {
 // Mass zwraca aktualną masę [kg]: sucha + paliwo.
 func (r *Rocket) Mass() float64 {
 	return r.DryMass + r.Fuel
+}
+
+// GimbalAuthority zwraca T·L/I [rad/s²] — przyspieszenie kątowe przy sin δ = 1
+// dla bieżącej przepustnicy (0 bez paliwa).
+func (r *Rocket) GimbalAuthority() float64 {
+	if r.Fuel <= 0 {
+		return 0
+	}
+	return clamp(r.Throttle, 0, 1) * r.MaxThrust * r.LeverArm / r.Inertia
 }
 
 // Alive zwraca true, gdy rakieta nad ziemią.
@@ -216,21 +227,22 @@ func (r *Rocket) Step(dt float64) {
 	}
 
 	// 1a) GimbalAngle dogania GimbalCmd z limitem rate
-	gimbalCmd := clamp(r.GimbalCmd, -DefaultMaxGimbalAngle, DefaultMaxGimbalAngle) //ograniczenie żądanego kąta gimbala do max i min
-	maxDelta := DefaultMaxGimbalRate * dt                                          // maksymalny przyrost kąta gimbala w jednym kroku
-	delta := gimbalCmd - r.GimbalAngle                                             // błąd kąta gimbala
+	gimbalCmd := clamp(r.GimbalCmd, -r.MaxGimbal, r.MaxGimbal) // ograniczenie żądanego kąta gimbala do ±MaxGimbal
+	maxDelta := DefaultMaxGimbalRate * dt                      // maksymalny przyrost kąta gimbala w jednym kroku
+	delta := gimbalCmd - r.GimbalAngle                         // błąd kąta gimbala
 	if delta > maxDelta {
 		delta = maxDelta
 	} else if delta < -maxDelta {
 		delta = -maxDelta
 	}
 	r.GimbalAngle += delta
-	r.GimbalAngle = clamp(r.GimbalAngle, -DefaultMaxGimbalAngle, DefaultMaxGimbalAngle)
+	r.GimbalAngle = clamp(r.GimbalAngle, -r.MaxGimbal, r.MaxGimbal)
 	gimbalAngle := r.GimbalAngle
 
-	// 1b) TVC: moment od wychylonego ciągu → obrót (α = τ/I)
-	tau := thrust * r.LeverArm * math.Sin(gimbalAngle) // Moment siły od wychylonego ciągu rośnie z kątem gimbala
-	alpha := tau / r.Inertia                           // rad/s² przyspieszenie kątowe w zależności od momentu siły a=τ/I
+	// 1b) TVC: moment od wychylonego ciągu → obrót (α = τ/I).
+	// Dysza leży za środkiem masy, więc wychylenie +δ obraca rakietę w stronę −θ.
+	tau := -thrust * r.LeverArm * math.Sin(gimbalAngle)
+	alpha := tau / r.Inertia // rad/s² przyspieszenie kątowe w zależności od momentu siły a=τ/I
 	r.AngularVel += alpha * dt
 	r.Angle += r.AngularVel * dt
 

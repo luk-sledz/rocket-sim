@@ -24,7 +24,7 @@ func main() {
 		)
 		desiredVx := control.LateralDesiredVx(r.Pos.X, control.DefaultLateralConfig)
 		r.AngleCmd, latInteg = control.LateralAngleFromVx(r.Vel.X, desiredVx, latInteg, dt, control.DefaultLateralConfig)
-		r.GimbalCmd = control.AttitudeGimbal(r.Angle, r.AngleCmd, r.AngularVel, control.DefaultAttitudeConfig)
+		r.GimbalCmd = control.AttitudeGimbal(r.Angle, r.AngleCmd, r.AngularVel, r.GimbalAuthority(), control.DefaultAttitudeConfig)
 		r.Step(dt)
 		t += dt
 		// log co 0.5 s

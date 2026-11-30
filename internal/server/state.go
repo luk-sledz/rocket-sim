@@ -23,6 +23,7 @@ type StateMsg struct {
 	Cd         float64 `json:"cd"`         // współczynnik oporu Cd(α)
 	Cl         float64 `json:"cl"`         // współczynnik nośnej Cl(α)
 	WindX      float64 `json:"windX"`      // wiatr boczny Wx [m/s], + = w prawo (+X)
+	Phase      string  `json:"phase"`      // faza lotu: freefall | flip | catch
 	Catching   bool    `json:"catching"`   // w oknie chwytu, ramiona się zamykają
 	Caught     bool    `json:"caught"`
 	Crashed    bool    `json:"crashed"`
@@ -30,7 +31,7 @@ type StateMsg struct {
 
 // Snapshot buduje StateMsg z aktualnego stanu rakiety i flag sesji.
 // Siły aero liczy z istniejących metod plantu (bez zmiany Step).
-func Snapshot(r *rocket.Rocket, t float64, catching, caught, crashed bool) StateMsg {
+func Snapshot(r *rocket.Rocket, t float64, phase Phase, catching, caught, crashed bool) StateMsg {
 	fd := r.DragForce()
 	fl := r.LiftForce()
 	return StateMsg{
@@ -51,6 +52,7 @@ func Snapshot(r *rocket.Rocket, t float64, catching, caught, crashed bool) State
 		Cd:         r.DragCoeff(),
 		Cl:         r.LiftCoeff(),
 		WindX:      r.Wind.X,
+		Phase:      string(phase),
 		Catching:   catching,
 		Caught:     caught,
 		Crashed:    crashed,

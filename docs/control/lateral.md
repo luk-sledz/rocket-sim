@@ -1,77 +1,50 @@
-# Regulator boczny (kaskada P → PI)
+# Regulator boczny
 
-Kod: `internal/control/angle.go`. Regulator nie zna wiatru ani aerodynamiki — wiatr jest dla niego zakłóceniem.
+Kod: `LateralDesiredVx`, `LateralAngleFromVx` w `internal/control/angle.go`.
 
-## Struktura
+Regulator ma strukturę kaskadową: pętla pozycji wyznacza zadaną prędkość boczną, a pętla prędkości — zadany kąt rakiety, który realizuje [regulator postawy](attitude.md).
 
-\[
-\text{pozycja } X \xrightarrow{\ \text{P}\ } \text{desiredVx} \xrightarrow{\ \text{PI}\ } \text{angleCmd} \xrightarrow{\ \text{PD}\ } \text{gimbalCmd}
-\]
-
-1. **Pętla pozycji** (`LateralDesiredVx`), tylko P:
-   \[
-   v_{x,\mathrm{des}} = \mathrm{clamp}(-K_{p,x}\,X,\ \pm V_{max}).
-   \]
-2. **Pętla prędkości** (`LateralAngleFromVx`), PI z anti-windup:
-   \[
-   e = V_x - v_{x,\mathrm{des}},\qquad
-   I \leftarrow \mathrm{clamp}\bigl(I + e\,\Delta t,\ \pm\tfrac{\theta_{max}}{K_i}\bigr),
-   \]
-   \[
-   \theta_{cmd} = \mathrm{clamp}\bigl(-(K_p\,e + K_i\,I),\ \pm\theta_{max}\bigr).
-   \]
-3. **Postawa** (`AttitudeGimbal`): PD zamienia `angleCmd` na wychylenie gimbala (osobny regulator).
-
-| Symbol | Pole `LateralConfig` | Domyślnie |
-|--------|----------------------|-----------|
-| \(K_{p,x}\) | `PosKp` | 0.16 (m/s)/m |
-| \(V_{max}\) | `MaxLateralSpeed` | 37 m/s |
-| \(K_p\) | `VelKp` | 0.07 rad/(m/s) |
-| \(K_i\) | `VelKi` | 0.014 rad/m |
-| \(\theta_{max}\) | `MaxTilt` | 0.37 rad (≈ 21°) |
-
-Nastawy dobrane symulacyjnie (patrz „Strojenie”). Gimbal w postawie: `AttKp = 3.0`, `AttKd = 1.9`, limit 0.26 rad (≈ 15°, jak Raptor).
-
-## Dlaczego człon I
-
-W zawisie stały wiatr wymaga stałego kąta \(\theta_{eq}\), który kompensuje siłę aerodynamiczną. Przy samym P wymusza on uchyb ustalony
+## Pętla pozycji
 
 \[
-X_{ss} \approx \frac{\theta_{eq}}{K_p K_{p,x}},
+V_{x,des} = -\operatorname{sign}(X)\,\min\!\left(K_{p,x}\,|X|,\ V_{max},\ \sqrt{2 a_x\,|X|}\right).
 \]
 
-bo `angleCmd` musi być niezerowe przy \(V_x = 0\). Całka błędu prędkości „zapamiętuje” ten kąt, więc \(e \to 0\) i \(X_{ss} \to 0\). Człon I działa wolno: \(T_i = K_p/K_i = 5\) s, czyli wolniej niż pętla prędkości (rzędu 1 s), dlatego nie rozkołysuje jej.
+Człon pierwiastkowy ogranicza prędkość do takiej, z której rakieta wyhamuje do zera nad osią wieży przy opóźnieniu \(a_x\). Zapobiega to przestrzeleniu, które przy podejściu od strony \(+X\) oznaczałoby kolizję z wieżą.
 
-## Anti-windup
+## Pętla prędkości (PI)
 
-Całka jest przycinana do \(\pm\theta_{max}/K_i\). Człon \(K_i I\) nigdy nie przekracza więc autorytetu kąta, a po zmianie znaku błędu całka od razu schodzi z nasycenia (nie trzeba jej „odwijać”). Dla \(K_i = 0\) całka jest zerowana i regulator działa jak sam P.
+\[
+e = V_x - V_{x,des},
+\qquad
+\theta_{cmd} = \operatorname{clamp}\bigl(-(K_p\,e + K_i\,I),\ \pm\theta_{max}\bigr).
+\]
 
-## Stan całki
+Człon całkujący usuwa uchyb ustalony pozycji przy stałym wietrze: utrzymanie zawisu wymaga wtedy niezerowego kąta, którego sam człon P nie zapewni bez niezerowego błędu prędkości.
 
-Regulator to bezstanowa funkcja: całkę przyjmuje i zwraca (`integ` → `newInteg`). Przechowuje ją `Session.latInteg` (aktualizowana w `Tick`, zerowana w `resetUnlocked`); `cmd/simulator` trzyma własną zmienną.
+### Anti-windup
 
-## Granice
+Całka \(I \leftarrow I + e\,\Delta t\) jest aktualizowana tylko wtedy, gdy spełnione są oba warunki:
 
-- Wymagany kąt zawisu rośnie z kwadratem wiatru (0.02 rad przy 10 m/s), więc `MaxTilt = 0.37` rad wystarcza z dużym zapasem dla zakresu wiatru z UI (±30 m/s). Powyżej `MaxTilt` całka nie zwiększy autorytetu.
-- Sam limit kąta to nie wszystko: duży `MaxLateralSpeed` przy małym `MaxTilt` rozpędzał rakietę bokiem bez możliwości wyhamowania pod wiatr (poprzednie nastawy: 0.15 rad / 25 m/s).
-- Okno chwytu kończy się po 3 s w oknie, więc w sesji \(X\) w chwili chwytu to jeszcze nie stan ustalony — uchyb ustalony pokazuje test `TestLateralAngleFromVx_RemovesOffset`.
+1. \(|e| \le\) `IntegZone` — człon I kompensuje stałe zakłócenia, a nie duże błędy przejściowe podczas rozpędzania i hamowania;
+2. wyjście nie jest w nasyceniu \(\pm\theta_{max}\) albo całkowanie zmniejsza \(|\theta_{cmd}|\) (clamping).
 
-## Strojenie
+Dodatkowo \(|I| \le \theta_{max}/K_i\). Bez strefy całkowania całka nagromadzona podczas hamowania utrzymuje rakietę przechyloną przeciwnie do kierunku ruchu, co objawia się bardzo wolnym dojściem do osi wieży.
 
-Nastawy (wysokość, pozycja boczna, postawa) wyznaczone przeszukiwaniem po 22 scenariuszach: wiatr stały ±10…25 m/s, shear, porywy, X od −500 do +80 m, Y 500…2000 m, Vy do −200 m/s, Vx = 20 m/s, kąt startowy 0.2 rad. Kryterium: chwyt jak najszybciej, ale przy ograniczeniach:
+Stan całki przechowuje `Session.latInteg`; jest zerowany przy resecie i przy przejściu z fazy `flip` do `catch`.
 
-- cały pochylony kadłub poniżej szczytu wieży ma X ≤ 13 m (przednia ściana wózka ramion: 14.7 m),
-- |θ| ≤ 15° w oknie chwytu,
-- nie schodzimy poniżej 110 m i nie kończy się paliwo.
+## Parametry
 
-Wybrano zestaw odporny, a nie najszybszy: szybszy o ok. 10 s zestaw przestawał działać przy rozstrojeniu parametrów o 10%. Pojedynczy parametr toleruje ok. ×0.75…×1.3 bez porażki. Wynik: chwyt we wszystkich 22 scenariuszach, ok. 39 s, kadłub najwyżej na X ≈ 8 m. To wynik tego modelu (stałe ρ, bez momentu aero). Narzędzie: `internal/server/tune_test.go` (build tag `tune`).
+| Symbol | Pole `LateralConfig` | Domyślnie | Zakres |
+|---|---|---|---|
+| \(K_{p,x}\) | `PosKp` | 0.3 1/s | 0–0.5 |
+| \(V_{max}\) | `MaxLateralSpeed` | 99 m/s | 10–100 |
+| \(a_x\) | `BrakeAccel` | 4.98 m/s² | 0–5 |
+| \(K_p\) | `VelKp` | 0.0358 rad/(m/s) | 0–0.08 |
+| \(K_i\) | `VelKi` | 0.0022 rad/m | 0–0.008 |
+| — | `IntegZone` | 3.62 m/s | 0.1–4 |
+| \(\theta_{max}\) | `MaxTilt` | 0.8 rad | 0.1–0.8 |
 
-## Mapowanie na kod i testy
+## Ograniczenia pasma
 
-| Wielkość | Symbol / API |
-|----------|--------------|
-| Pętla prędkości (PI) | `control.LateralAngleFromVx(velX, desiredVx, integ, dt, cfg)` |
-| Stan całki | `Session.latInteg` |
-| Walidacja `velKi` | `sanitizeSessionConfig`, zakres `[0, 0.2]` |
-| Testy control | `TestLateralAngleFromVx`, `_KiZeroIsP`, `_AntiWindup`, `_RemovesOffset` |
-| Testy server | `TestSanitizeVelKi`, `TestResetClearsLateralIntegral`, `TestSessionCatchesInWind`, `TestSessionKeepsClearOfTower` |
+Przyspieszenie boczne wynika z pochylenia ciągu, więc pętla prędkości nie może być szybsza od pętli postawy. Przy ciągu zawisu (ok. 20% \(T_{max}\)) gimbal zapewnia przyspieszenie kątowe rzędu 0.3 rad/s², a zmiana pochylenia o 0.5 rad trwa kilka sekund. Dodatkowo obiekt jest nieminimalnofazowy: wychylenie dyszy w celu obrotu rakiety daje chwilową siłę boczną w przeciwnym kierunku. Zwiększanie \(K_p\) powyżej ok. 0.06 rad/(m/s) prowadzi do oscylacji o okresie rzędu 10 s.

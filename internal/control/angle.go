@@ -1,40 +1,48 @@
 package control
 
+import "math"
+
 const (
-	DefaultPosKp           = 0.16  // (m/s) na 1 m błędu X → desiredVx
-	DefaultMaxLateralSpeed = 37.0  // m/s  max prędkość w X
-	DefaultVelKp           = 0.07  // rad na 1 m/s błędu prędkości → Angle
-	DefaultVelKi           = 0.014 // rad na 1 m (całka błędu Vx [m/s·s] → Angle); Ti = VelKp/VelKi = 5 s
-	DefaultMaxTilt         = 0.37  // rad ≈ 21°
-	DefaultAttKp           = 3.0   // rad gimbala na 1 rad błędu Angle
-	DefaultAttKd           = 1.9   // rad gimbala na 1 rad/s ω (tłumienie)
-	DefaultMaxGimbalAngle  = 0.26  // rad — ten sam limit co w rocket
+	DefaultPosKp           = 0.3    // 1/s — desiredVx na 1 m błędu X
+	DefaultMaxLateralSpeed = 99.0   // m/s
+	DefaultVelKp           = 0.0358 // rad/(m/s)
+	DefaultVelKi           = 0.0022 // rad/m
+	DefaultLatBrakeAccel   = 4.98   // m/s²
+	DefaultIntegZone       = 3.62   // m/s
+	DefaultMaxTilt         = 0.8    // rad
+	DefaultAttKp           = 3.28   // 1/s²
+	DefaultAttKd           = 2.96   // 1/s
+	DefaultMaxGimbalAngle  = 0.4    // rad — równe rocket.DefaultMaxGimbalAngle
+
+	attBrakeMargin = 0.7 // część ε_max dostępna przy hamowaniu obrotu (zapas na dynamikę gimbala)
 )
 
-// LateralConfig trzyma parametry regulatora ruchu bocznego.
-// Pierwszy etap wyznacza desiredVx z błędu pozycji X, drugi etap
-// mapuje błąd prędkości bocznej na komendę kąta rakiety.
+// LateralConfig trzyma parametry kaskady bocznej: pozycja X → desiredVx → angleCmd.
 type LateralConfig struct {
-	PosKp           float64 `json:"posKp"`           // zysk mapowania błędu X na desiredVx
-	MaxLateralSpeed float64 `json:"maxLateralSpeed"` // ograniczenie |desiredVx| [m/s]
-	VelKp           float64 `json:"velKp"`           // zysk mapowania błędu prędkości na kąt [rad/(m/s)]
-	VelKi           float64 `json:"velKi"`           // zysk całki błędu prędkości na kąt [rad/m]; 0 = sam P
-	MaxTilt         float64 `json:"maxTilt"`         // ograniczenie |angleCmd| [rad]
+	PosKp           float64 `json:"posKp"`           // wzmocnienie pętli pozycji [1/s]
+	MaxLateralSpeed float64 `json:"maxLateralSpeed"` // limit |desiredVx| [m/s]
+	BrakeAccel      float64 `json:"brakeAccel"`      // opóźnienie profilu hamowania [m/s²]; 0 = wyłączony
+	VelKp           float64 `json:"velKp"`           // człon P pętli prędkości [rad/(m/s)]
+	VelKi           float64 `json:"velKi"`           // człon I pętli prędkości [rad/m]; 0 = sam P
+	IntegZone       float64 `json:"integZone"`       // całkowanie tylko przy |e| ≤ IntegZone [m/s]
+	MaxTilt         float64 `json:"maxTilt"`         // limit |angleCmd| [rad]
 }
 
-// AttitudeConfig trzyma parametry regulatora PD postawy rakiety.
+// AttitudeConfig trzyma parametry regulatora postawy.
 type AttitudeConfig struct {
-	Kp             float64 `json:"kp"`             // człon proporcjonalny od błędu kąta [rad/rad]
-	Kd             float64 `json:"kd"`             // tłumienie od prędkości kątowej [rad/(rad/s)]
-	MaxGimbalAngle float64 `json:"maxGimbalAngle"` // ograniczenie |gimbalCmd| [rad]
+	Kp             float64 `json:"kp"`             // [1/s²]
+	Kd             float64 `json:"kd"`             // [1/s]
+	MaxGimbalAngle float64 `json:"maxGimbalAngle"` // limit |gimbalCmd| [rad]
 }
 
 // DefaultLateralConfig to domyślna konfiguracja regulatora bocznego.
 var DefaultLateralConfig = LateralConfig{
 	PosKp:           DefaultPosKp,
 	MaxLateralSpeed: DefaultMaxLateralSpeed,
+	BrakeAccel:      DefaultLatBrakeAccel,
 	VelKp:           DefaultVelKp,
 	VelKi:           DefaultVelKi,
+	IntegZone:       DefaultIntegZone,
 	MaxTilt:         DefaultMaxTilt,
 }
 
@@ -56,32 +64,53 @@ func clamp(x, lo, hi float64) float64 {
 	return x
 }
 
-// LateralDesiredVx wylicza zadaną prędkość boczną desiredVx
-// na podstawie odległości od osi wieży i konfiguracji regulatora bocznego.
+// LateralDesiredVx zwraca zadaną prędkość boczną:
+// |desiredVx| = min(PosKp·|X|, MaxLateralSpeed, √(2·BrakeAccel·|X|)), skierowaną do X = 0.
 func LateralDesiredVx(posX float64, cfg LateralConfig) float64 {
-	return clamp(-cfg.PosKp*posX, -cfg.MaxLateralSpeed, cfg.MaxLateralSpeed)
+	v := clamp(-cfg.PosKp*posX, -cfg.MaxLateralSpeed, cfg.MaxLateralSpeed)
+	if cfg.BrakeAccel > 0 {
+		lim := math.Sqrt(2 * cfg.BrakeAccel * math.Abs(posX))
+		v = clamp(v, -lim, lim)
+	}
+	return v
 }
 
-// LateralAngleFromVx wylicza komendę kąta rakiety angleCmd regulatorem PI
-// z błędu prędkości bocznej i zwraca nową wartość całki błędu. Stan (integ)
-// przechowuje wywołujący (Session), więc funkcja pozostaje bezstanowa.
-// Anti-windup: całka jest ograniczona do ±MaxTilt/VelKi, czyli człon I sam
-// nigdy nie przekroczy autorytetu kąta. Gdy VelKi == 0, całka jest zerowana
-// i regulator działa jak sam P.
+// LateralAngleFromVx zwraca zadany kąt rakiety z regulatora PI błędu prędkości
+// bocznej oraz zaktualizowaną całkę (stan przechowuje wywołujący).
+// Anti-windup: całka zmienia się tylko przy |e| ≤ IntegZone i gdy wyjście nie jest
+// w nasyceniu ±MaxTilt (albo całkowanie je zmniejsza); |całka| ≤ MaxTilt/VelKi.
 func LateralAngleFromVx(velX, desiredVx, integ, dt float64, cfg LateralConfig) (angleCmd, newInteg float64) {
 	e := velX - desiredVx
 	if cfg.VelKi <= 0 {
 		return clamp(-cfg.VelKp*e, -cfg.MaxTilt, cfg.MaxTilt), 0
 	}
 	limit := cfg.MaxTilt / cfg.VelKi
-	newInteg = clamp(integ+e*dt, -limit, limit)
+	cand := clamp(integ+e*dt, -limit, limit)
+	uOld := -(cfg.VelKp*e + cfg.VelKi*integ)
+	uNew := -(cfg.VelKp*e + cfg.VelKi*cand)
+	newInteg = integ
+	inZone := math.Abs(e) <= cfg.IntegZone
+	if inZone && (math.Abs(uNew) <= cfg.MaxTilt || math.Abs(uNew) < math.Abs(uOld)) {
+		newInteg = cand
+	}
 	u := -(cfg.VelKp*e + cfg.VelKi*newInteg)
 	return clamp(u, -cfg.MaxTilt, cfg.MaxTilt), newInteg
 }
 
-// AttitudeGimbal liczy komendę gimbala z regulatora PD postawy
-// na podstawie błędu kąta, prędkości kątowej i konfiguracji postawy.
-func AttitudeGimbal(angle, angleCmd, angularVel float64, cfg AttitudeConfig) float64 {
-	u := cfg.Kp*(angleCmd-angle) - cfg.Kd*angularVel
-	return clamp(u, -cfg.MaxGimbalAngle, cfg.MaxGimbalAngle)
+// AttitudeGimbal zwraca komendę gimbala z regulatora PD postawy.
+// PD wyznacza żądane przyspieszenie kątowe ε = Kd·(ω_des − ω), ω_des = (Kp/Kd)·e,
+// z |ω_des| ≤ √(2·attBrakeMargin·ε_max·|e|); gimbal δ = asin(ε/authority),
+// gdzie authority = T·L/I. Dysza leży za środkiem masy, więc zwracane jest −δ.
+func AttitudeGimbal(angle, angleCmd, angularVel, authority float64, cfg AttitudeConfig) float64 {
+	authority = math.Max(authority, 1e-6)
+	e := angleCmd - angle
+	kd := math.Max(cfg.Kd, 1e-6)
+	wDes := cfg.Kp / kd * e
+	epsMax := authority * math.Sin(math.Min(cfg.MaxGimbalAngle, math.Pi/2))
+	if lim := math.Sqrt(2 * attBrakeMargin * epsMax * math.Abs(e)); math.Abs(wDes) > lim {
+		wDes = math.Copysign(lim, e)
+	}
+	eps := kd * (wDes - angularVel)
+	s := clamp(eps/authority, -1, 1)
+	return -clamp(math.Asin(s), -cfg.MaxGimbalAngle, cfg.MaxGimbalAngle)
 }

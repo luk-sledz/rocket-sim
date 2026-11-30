@@ -18,8 +18,8 @@ Regulatory (`internal/control`) nie znają wiatru — dla nich jest to zakłóce
 
 - \(\mathbf{W}=(W_x,\,0)\): tylko wiatr boczny.
 - `Speed` \(=S>0\) oznacza wiatr wiejący w \(+X\) (w prawo, w stronę wieży).
-- Zakresy po `sanitizeSessionConfig`: \(S\in[-30,\,30]\) m/s, `GustPeriod` \(\in[2,\,60]\) s.
-- Domyślnie: `constant`, \(S=0\) (brak wiatru, zachowanie identyczne jak przed dodaniem wiatru).
+- Zakresy po `sanitizeSessionConfig`: \(S\in[-15,\,15]\) m/s, `GustPeriod` \(\in[2,\,60]\) s.
+- Domyślnie: `constant`, \(S=0\) (brak wiatru).
 
 ## Typy wiatru
 
@@ -51,7 +51,7 @@ Dla \(h\le 0\) wiatr wynosi 0 (unika NaN z potęgi ujemnej liczby). Przykład dl
 
 - Jeden wektor \(\mathbf{W}\) dla całej rakiety, liczony na wysokości COM. Wiatr na dziobie i rufie różni się (w `shear` przy wieży o ok. 7% między końcami kadłuba, ok. 1% przy 1000 m), ale uwzględnienie tego wymaga momentu aerodynamicznego (COP ≠ COM), który jest poza zakresem — patrz [`aero.md`](aero.md).
 - Stałe \(\rho\); bez składowej pionowej wiatru i bez turbulencji losowej.
-- Uchyb ustalony \(X\) przy stałym wietrze (\(X_{ss}\approx\theta_{eq}/(K_p K_{p,x})\), przy samym P) został usunięty członem całkującym w pętli prędkości bocznej — patrz [`../control/lateral.md`](../control/lateral.md). Granicą jest teraz `MaxTilt` (domyślnie 0.37 rad): gdy wymagany \(\theta_{eq}\) go przekracza, całka nie da więcej autorytetu. Z domyślnymi nastawami chwyt udaje się w całym zakresie wiatru z UI, sprawdzone do 25 m/s (`TestSessionKeepsClearOfTower`).
+- Uchyb ustalony \(X\) przy stałym wietrze usuwa człon całkujący pętli prędkości bocznej ([`../control/lateral.md`](../control/lateral.md)). Granicą kompensacji jest `MaxTilt`: gdy wymagany kąt równowagi go przekracza, całka nie zwiększa autorytetu.
 
 ## Mapowanie na kod
 

@@ -1,11 +1,25 @@
+# Binaria i artefakty budowania
 *.exe
 *.exe*
 *.dll
 *.so
 *.dylib
 bin/
-.vscode/
-.idea/
-*.swp
 *.test
 *.out
+
+# Pokrycie testów i profile
+coverage.*
+*.prof
+
+# Edytory i narzędzia AI
+.vscode/
+.idea/
+.cursor/
+.claude/
+*.swp
+
+# System i lokalne środowisko
+.DS_Store
+.env
+*.log

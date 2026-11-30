@@ -65,7 +65,7 @@ func TestStepThrustAngled(t *testing.T) {
 	}
 }
 
-// testuje znak momentu siły od wychylonego ciągu
+// testuje znak momentu siły od wychylonego ciągu (dysza za środkiem masy: +δ → −ω)
 func TestStepGimbalTorqueSign(t *testing.T) {
 	r := NewStarship(vec.Vec2{Y: 100}, vec.Vec2{})
 	r.Throttle = 1
@@ -76,8 +76,8 @@ func TestStepGimbalTorqueSign(t *testing.T) {
 	for i := 0; i < 50; i++ {
 		r.Step(0.01)
 	}
-	if r.AngularVel <= 0 || r.Angle <= 0 {
-		t.Fatalf("+gimbal powinno dać +ω i +Angle; ω=%v Angle=%v",
+	if r.AngularVel >= 0 || r.Angle >= 0 {
+		t.Fatalf("+gimbal powinno dać −ω i −Angle; ω=%v Angle=%v",
 			r.AngularVel, r.Angle)
 	}
 }

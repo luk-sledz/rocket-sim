@@ -11,7 +11,7 @@ Dokument opisuje model siły aerodynamicznej zaimplementowany w [`internal/rocke
 | Opór i siła nośna w osiach wiatru (\(C_d(\alpha)\), \(C_l(\alpha)\)) | \(\rho(h)\), tabele Mach / Re |
 | Wiatr boczny przez prędkość względną \(\mathbf{v}_{\mathrm{rel}}=\mathbf{v}-\mathbf{W}\) (model wiatru: [`wind.md`](wind.md)) | Wiatr pionowy, turbulencja losowa |
 | \(C_d\) z \(\alpha\) nieznakowanym (`acos`); \(C_l\) z \(\alpha\) znakowanym (`atan2`) | Moment względem środka ciśnienia |
-| Stała powierzchnia odniesienia \(S_{\mathrm{ref}}\) | Sterowanie belly-flop / klapy |
+| Stała powierzchnia odniesienia \(S_{\mathrm{ref}}\) | Klapy aerodynamiczne |
 | Stała gęstość na poziomie morza | Osie ciała (\(C_N\), \(C_A\)) zamiast osi wiatru |
 
 Logika postawy i ciągu znajduje się w `internal/control` i nie zawiera osobnych członów kompensujących aero.
@@ -30,7 +30,7 @@ Logika postawy i ciągu znajduje się w `internal/control` i nie zawiera osobnyc
 | \(\alpha_l\) | Kąt ataku znakowany, \(\alpha_l\in(-\pi,\pi]\) — używany w \(C_l\) |
 | \(S_{\mathrm{ref}}\) | `DragArea` (przekrój spodu / bazy) |
 
-Przy \(|\mathbf{v}_{\mathrm{rel}}|=0\) przyjmuje się \(\alpha_d:=\alpha_l:=0\) oraz \(\mathbf{F}_{\mathrm{aero}}=\mathbf{0}\) (np. rakieta niesiona z wiatrem, \(\mathbf{v}=\mathbf{W}\)). Bez wiatru \(\mathbf{v}_{\mathrm{rel}}=\mathbf{v}\) i model jest identyczny jak wcześniej.
+Przy \(|\mathbf{v}_{\mathrm{rel}}|=0\) przyjmuje się \(\alpha_d:=\alpha_l:=0\) oraz \(\mathbf{F}_{\mathrm{aero}}=\mathbf{0}\) (np. rakieta niesiona z wiatrem, \(\mathbf{v}=\mathbf{W}\)). Bez wiatru \(\mathbf{v}_{\mathrm{rel}}=\mathbf{v}\).
 
 ## Równania
 
