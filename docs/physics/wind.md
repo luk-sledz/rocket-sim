@@ -51,7 +51,7 @@ Dla \(h\le 0\) wiatr wynosi 0 (unika NaN z potęgi ujemnej liczby). Przykład dl
 
 - Jeden wektor \(\mathbf{W}\) dla całej rakiety, liczony na wysokości COM. Wiatr na dziobie i rufie różni się (w `shear` przy wieży o ok. 7% między końcami kadłuba, ok. 1% przy 1000 m), ale uwzględnienie tego wymaga momentu aerodynamicznego (COP ≠ COM), który jest poza zakresem — patrz [`aero.md`](aero.md).
 - Stałe \(\rho\); bez składowej pionowej wiatru i bez turbulencji losowej.
-- Regulator boczny nie ma członu całkującego, więc przy stałym wietrze możliwy jest uchyb ustalony \(X\); przy dużym \(S\) chwyt może się nie udać. Jest to oczekiwane zachowanie tego etapu.
+- Uchyb ustalony \(X\) przy stałym wietrze (\(X_{ss}\approx\theta_{eq}/(K_p K_{p,x})\), przy samym P) został usunięty członem całkującym w pętli prędkości bocznej — patrz [`../control/lateral.md`](../control/lateral.md). Granicą jest teraz `MaxTilt` (domyślnie 0.37 rad): gdy wymagany \(\theta_{eq}\) go przekracza, całka nie da więcej autorytetu. Z domyślnymi nastawami chwyt udaje się w całym zakresie wiatru z UI, sprawdzone do 25 m/s (`TestSessionKeepsClearOfTower`).
 
 ## Mapowanie na kod
 

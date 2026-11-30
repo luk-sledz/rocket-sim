@@ -249,3 +249,177 @@ func TestResetConfigWind(t *testing.T) {
 		t.Fatalf("Wind po ResetConfig: %+v", got)
 	}
 }
+
+// TestSanitizeVelKi sprawdza clamp [0, 0.2] i naprawę NaN dla VelKi.
+func TestSanitizeVelKi(t *testing.T) {
+	cfg := DefaultSessionConfig()
+	cfg.Lateral.VelKi = 5
+	got, err := sanitizeSessionConfig(cfg)
+	if err != nil || got.Lateral.VelKi != 0.2 {
+		t.Fatalf("górny clamp: VelKi=%v err=%v", got.Lateral.VelKi, err)
+	}
+
+	cfg.Lateral.VelKi = -1
+	got, _ = sanitizeSessionConfig(cfg)
+	if got.Lateral.VelKi != 0 {
+		t.Fatalf("dolny clamp: VelKi=%v want 0", got.Lateral.VelKi)
+	}
+
+	cfg.Lateral.VelKi = math.NaN()
+	got, err = sanitizeSessionConfig(cfg)
+	if err == nil {
+		t.Fatal("oczekiwany błąd przy NaN")
+	}
+	if got.Lateral.VelKi != control.DefaultVelKi {
+		t.Fatalf("po NaN: VelKi=%v want %v", got.Lateral.VelKi, control.DefaultVelKi)
+	}
+}
+
+// TestResetClearsLateralIntegral sprawdza, że Reset zeruje całkę regulatora bocznego.
+func TestResetClearsLateralIntegral(t *testing.T) {
+	s := NewSession()
+	cfg := DefaultSessionConfig()
+	cfg.Wind = wind.Config{Type: wind.TypeConstant, Speed: 15, GustPeriod: 10}
+	if err := s.SetConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	s.Start()
+	for i := 0; i < 400; i++ { // 2 s lotu z wiatrem
+		s.Tick(0.005)
+	}
+	s.mu.Lock()
+	integ := s.latInteg
+	s.mu.Unlock()
+	if integ == 0 {
+		t.Fatal("po 2 s lotu całka powinna być ≠ 0")
+	}
+
+	s.Reset()
+	s.mu.Lock()
+	integ = s.latInteg
+	s.mu.Unlock()
+	if integ != 0 {
+		t.Fatalf("po Reset całka=%v, oczekiwane 0", integ)
+	}
+}
+
+// runSession uruchamia sesję z wiatrem w pętli Tick (dt=0.005) aż do caught/crashed
+// albo limitu 400 s. Zwraca końcowy stan telemetrii.
+func runSession(t *testing.T, w wind.Config) StateMsg {
+	t.Helper()
+	s := NewSession()
+	cfg := DefaultSessionConfig()
+	cfg.Wind = w
+	if err := s.SetConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	s.Start()
+	for i := 0; i < 80000; i++ {
+		s.Tick(0.005)
+		if st := s.State(); st.Caught || st.Crashed {
+			break
+		}
+	}
+	return s.State()
+}
+
+// TestSessionCatchesInWind sprawdza, że z domyślnym VelKi rakieta łapie się w oknie
+// chwytu przy stałym wietrze 15 i 20 m/s oraz przy shear S=10 (bez członu I
+// stały 15 m/s i shear S=10 kończą się rozbiciem).
+func TestSessionCatchesInWind(t *testing.T) {
+	cases := []struct {
+		name string
+		w    wind.Config
+	}{
+		{"constant15", wind.Config{Type: wind.TypeConstant, Speed: 15, GustPeriod: 10}},
+		{"constant20", wind.Config{Type: wind.TypeConstant, Speed: 20, GustPeriod: 10}},
+		{"shear10", wind.Config{Type: wind.TypeShear, Speed: 10, GustPeriod: 10}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			st := runSession(t, c.w)
+			if !st.Caught {
+				t.Fatalf("brak chwytu: crashed=%v X=%.2f Y=%.2f t=%.1f", st.Crashed, st.X, st.Y, st.T)
+			}
+			if math.Abs(st.X) > rocket.DefaultCatchTolX {
+				t.Fatalf("X=%.2f poza oknem ±%v", st.X, rocket.DefaultCatchTolX)
+			}
+		})
+	}
+}
+
+const (
+	// hullClearX: max X kadłuba poniżej szczytu wieży; przednia ściana wózka ramion jest na X ≈ 14.7 m.
+	hullClearX = 13.0
+	// hullMaxCatchTilt: max |θ| w oknie chwytu (tolerancja ramion ≈ 15° = 0.26 rad).
+	hullMaxCatchTilt = 0.26
+)
+
+// hullMaxX zwraca najbardziej wysunięty w +X punkt pochylonego kadłuba
+// (oś od −25 m do +35 m względem COM, promień 4.5 m) spośród punktów poniżej
+// szczytu wieży (140 m + zapas); −Inf gdy cały kadłub jest wyżej.
+func hullMaxX(x, y, angle float64) float64 {
+	sin, cos := math.Sin(angle), math.Cos(angle)
+	best := math.Inf(-1)
+	for s := -25.0; s <= 35; s++ {
+		if y+s*cos < 142 {
+			best = math.Max(best, x+s*sin+4.5*math.Abs(cos))
+		}
+	}
+	return best
+}
+
+// TestSessionKeepsClearOfTower sprawdza dla domyślnych nastaw, że pochylony kadłub
+// nigdy nie wchodzi w wieżę (X > hullClearX poniżej jej szczytu), a w oknie chwytu
+// pochylenie mieści się w tolerancji ramion. Scenariusze: wiatr w stronę wieży,
+// z dużą odległością startową i z prędkością początkową.
+func TestSessionKeepsClearOfTower(t *testing.T) {
+	ic := func(f func(*InitialConditions)) InitialConditions {
+		c := DefaultSessionConfig().IC
+		f(&c)
+		return c
+	}
+	constW := func(s float64) wind.Config { return wind.Config{Type: wind.TypeConstant, Speed: s, GustPeriod: 10} }
+	cases := []struct {
+		name string
+		ic   InitialConditions
+		w    wind.Config
+	}{
+		{"calm", DefaultSessionConfig().IC, constW(0)},
+		{"wind+20", DefaultSessionConfig().IC, constW(20)},
+		{"wind+25", DefaultSessionConfig().IC, constW(25)},
+		{"shear15", DefaultSessionConfig().IC, wind.Config{Type: wind.TypeShear, Speed: 15, GustPeriod: 10}},
+		{"x+80", ic(func(c *InitialConditions) { c.X = 80 }), constW(0)},
+		{"x-500", ic(func(c *InitialConditions) { c.X = -500 }), constW(0)},
+		{"vx+20", ic(func(c *InitialConditions) { c.Vx = 20 }), constW(10)},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			cfg := DefaultSessionConfig()
+			cfg.IC, cfg.Wind = c.ic, c.w
+			s := NewSession()
+			if err := s.SetConfig(cfg); err != nil {
+				t.Fatal(err)
+			}
+			s.Reset() // IC działają dopiero po Reset
+			s.Start()
+			maxX, catchTilt := math.Inf(-1), 0.0
+			for s.t < 150 && !s.caught && !s.crashed {
+				s.Tick(0.005)
+				maxX = math.Max(maxX, hullMaxX(s.r.Pos.X, s.r.Pos.Y, s.r.Angle))
+				if s.catching {
+					catchTilt = math.Max(catchTilt, math.Abs(s.r.Angle))
+				}
+			}
+			if !s.caught {
+				t.Fatalf("brak chwytu: crashed=%v t=%.1f X=%.2f Y=%.2f", s.crashed, s.t, s.r.Pos.X, s.r.Pos.Y)
+			}
+			if maxX > hullClearX {
+				t.Fatalf("kadłub wszedł w wieżę: max X = %.2f m (limit %v)", maxX, hullClearX)
+			}
+			if catchTilt > hullMaxCatchTilt {
+				t.Fatalf("pochylenie przy chwycie %.3f rad > %v", catchTilt, hullMaxCatchTilt)
+			}
+		})
+	}
+}

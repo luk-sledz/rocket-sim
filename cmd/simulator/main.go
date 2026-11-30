@@ -14,7 +14,8 @@ func main() {
 	r := rocket.NewStarship(pos, vel)
 	dt := 0.01
 	t := 0.0
-	maxT := 120.0 // limit czasu [s]
+	maxT := 120.0   // limit czasu [s]
+	latInteg := 0.0 // całka błędu Vx regulatora bocznego
 	for t < maxT {
 		r.Throttle = control.AltitudeThrottle(
 			r.Pos.Y, r.Vel.Y, rocket.TowerHeight,
@@ -22,7 +23,7 @@ func main() {
 			control.DefaultAltitudeConfig,
 		)
 		desiredVx := control.LateralDesiredVx(r.Pos.X, control.DefaultLateralConfig)
-		r.AngleCmd = control.LateralAngleFromVx(r.Vel.X, desiredVx, control.DefaultLateralConfig)
+		r.AngleCmd, latInteg = control.LateralAngleFromVx(r.Vel.X, desiredVx, latInteg, dt, control.DefaultLateralConfig)
 		r.GimbalCmd = control.AttitudeGimbal(r.Angle, r.AngleCmd, r.AngularVel, control.DefaultAttitudeConfig)
 		r.Step(dt)
 		t += dt

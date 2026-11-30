@@ -3,9 +3,9 @@ package control
 import "math"
 
 const (
-	DefaultKp = 0.02 // ile „dokręcić” Throttle na 1 m błędu
-	DefaultKd = 0.08 // ile „dokręcić” Throttle na 1 m/s prędkości
-	g         = 9.81 // przyspieszenie ziemskie
+	DefaultKp = 0.021 // ile „dokręcić” Throttle na 1 m błędu
+	DefaultKd = 0.12  // ile „dokręcić” Throttle na 1 m/s prędkości
+	g         = 9.81  // przyspieszenie ziemskie
 )
 
 // AltitudeConfig trzyma wzmocnienia regulatora wysokości (PD).

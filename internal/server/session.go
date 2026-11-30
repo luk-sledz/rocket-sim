@@ -69,6 +69,8 @@ type Session struct {
 	hold     float64
 	caught   bool
 	crashed  bool
+	// latInteg: całka błędu Vx regulatora bocznego (człon I); zerowana w resetUnlocked.
+	latInteg float64
 }
 
 // finite zwraca true tylko dla liczb skończonych (bez NaN i Inf).
@@ -118,6 +120,10 @@ func sanitizeSessionConfig(cfg SessionConfig) (SessionConfig, error) {
 		s.Lateral.VelKp = d.Lateral.VelKp
 		invalid = true
 	}
+	if !finite(s.Lateral.VelKi) {
+		s.Lateral.VelKi = d.Lateral.VelKi
+		invalid = true
+	}
 	if !finite(s.Lateral.MaxTilt) {
 		s.Lateral.MaxTilt = d.Lateral.MaxTilt
 		invalid = true
@@ -125,6 +131,7 @@ func sanitizeSessionConfig(cfg SessionConfig) (SessionConfig, error) {
 	s.Lateral.PosKp = clamp(s.Lateral.PosKp, 0, 2.0)
 	s.Lateral.MaxLateralSpeed = clamp(s.Lateral.MaxLateralSpeed, 0, 100.0)
 	s.Lateral.VelKp = clamp(s.Lateral.VelKp, 0, 1.0)
+	s.Lateral.VelKi = clamp(s.Lateral.VelKi, 0, 0.2)
 	s.Lateral.MaxTilt = clamp(s.Lateral.MaxTilt, 0, 0.6)
 
 	// Attitude
@@ -229,6 +236,7 @@ func (s *Session) resetUnlocked() {
 	s.hold = 0
 	s.caught = false
 	s.crashed = false
+	s.latInteg = 0
 	s.applyWindUnlocked() // t=0 i nowa rakieta → świeży wiatr
 }
 
@@ -309,7 +317,7 @@ func (s *Session) Tick(dt float64) {
 		r.Mass(), r.MaxThrust, r.Angle, dt, cfg.Altitude,
 	)
 	desiredVx := control.LateralDesiredVx(r.Pos.X, cfg.Lateral)
-	r.AngleCmd = control.LateralAngleFromVx(r.Vel.X, desiredVx, cfg.Lateral)
+	r.AngleCmd, s.latInteg = control.LateralAngleFromVx(r.Vel.X, desiredVx, s.latInteg, dt, cfg.Lateral)
 	r.GimbalCmd = control.AttitudeGimbal(r.Angle, r.AngleCmd, r.AngularVel, cfg.Attitude)
 	s.applyWindUnlocked() // wiatr dla aktualnych t i Pos.Y, przed całkowaniem
 	r.Step(dt)

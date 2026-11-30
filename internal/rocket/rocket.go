@@ -18,7 +18,7 @@ const (
 	DefaultIsp            = 330.0     // s — impuls właściwy (Raptor, atmosfera)
 	DefaultInertia        = 2.5e7     // kg·m² ≈ m·L²/12; m ~ 120 t, L ~ 50 m (przybliżenie)
 	DefaultLeverArm       = 15.0      // m — odległość od środka masy do dyszy
-	DefaultMaxGimbalAngle = 0.20      // rad (≈ 11.5°) — limit wychylenia gimbala
+	DefaultMaxGimbalAngle = 0.26      // rad (≈ 15°) — limit wychylenia gimbala (Raptor: ±15°)
 	DefaultMaxGimbalRate  = 1.0       // rad/s — maksymalna prędkość kątowa gimbala
 
 	// Rakieta — aerodynamika
@@ -28,7 +28,7 @@ const (
 
 	// Wieża chwytająca (Mechazilla) — geometria i kryteria przechwytu
 	TowerHeight          = 125.0 // m — wysokość ramion wieży chwytającej (wieża 140 m)
-	DefaultCatchTolX     = 1.5   // m — tolerancja pozycji w osi X podczas przechwytu
+	DefaultCatchTolX     = 5   // m — tolerancja pozycji w osi X podczas przechwytu
 	DefaultCatchTolY     = 1.5   // m — tolerancja pozycji w osi Y podczas przechwytu
 	DefaultCatchMaxSpeed = 1.0   // m/s — maksymalna dopuszczalna prędkość opadania |Vel.Y|
 	CatchHoldTime        = 3.0   // s — czas ciągłego przebywania w oknie do catch (ramiona się zamykają)

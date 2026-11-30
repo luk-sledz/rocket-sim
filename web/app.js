@@ -1259,9 +1259,9 @@ window.addEventListener("resize", () => {
 // ---------- Konfiguracja: suwaki gains + IC (Zastosuj / Przywróć domyślne przez WS) ----------
 // DEFAULT_PARAMS musi być zgodne z server.DefaultSessionConfig() w Go.
 const DEFAULT_PARAMS = {
-  altitude: { kp: 0.02, kd: 0.08 },
-  lateral: { posKp: 0.25, maxLateralSpeed: 25, velKp: 0.08, maxTilt: 0.15 },
-  attitude: { kp: 1.5, kd: 0.4, maxGimbalAngle: 0.2 },
+  altitude: { kp: 0.021, kd: 0.12 },
+  lateral: { posKp: 0.16, maxLateralSpeed: 37, velKp: 0.07, velKi: 0.014, maxTilt: 0.37 },
+  attitude: { kp: 3.0, kd: 1.9, maxGimbalAngle: 0.26 },
   ic: { x: -100, y: 1000, vx: 0, vy: -100, angle: 0 },
   wind: { type: "constant", speed: 0, gustPeriod: 10 }, // = wind.DefaultConfig
 };
@@ -1287,6 +1287,7 @@ const PARAM_SECTIONS = [
           { path: ["lateral", "posKp"], label: "Kp pozycji X", min: 0, max: 2, step: 0.01 },
           { path: ["lateral", "maxLateralSpeed"], label: "Max |Vx| [m/s]", min: 0, max: 100, step: 1 },
           { path: ["lateral", "velKp"], label: "Kp prędkości Vx", min: 0, max: 1, step: 0.01 },
+          { path: ["lateral", "velKi"], label: "Ki prędkości Vx", min: 0, max: 0.05, step: 0.001 },
           { path: ["lateral", "maxTilt"], label: "Max θ_cmd [rad]", min: 0, max: 0.6, step: 0.01 },
         ],
       },
@@ -1296,7 +1297,7 @@ const PARAM_SECTIONS = [
         fields: [
           { path: ["attitude", "kp"], label: "Kp pochylenia θ", min: 0, max: 10, step: 0.1 },
           { path: ["attitude", "kd"], label: "Kd pochylenia θ", min: 0, max: 5, step: 0.1 },
-          { path: ["attitude", "maxGimbalAngle"], label: "Max gimbal δg [rad]", min: 0, max: 0.2, step: 0.01 },
+          { path: ["attitude", "maxGimbalAngle"], label: "Max gimbal δg [rad]", min: 0, max: 0.26, step: 0.01 },
         ],
       },
     ],

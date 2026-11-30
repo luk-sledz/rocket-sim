@@ -1,13 +1,14 @@
 package control
 
 const (
-	DefaultPosKp           = 0.25 // (m/s) na 1 m błędu X → desiredVx
-	DefaultMaxLateralSpeed = 25.0 // m/s  max prędkość w X
-	DefaultVelKp           = 0.08 // rad na 1 m/s błędu prędkości → Angle
-	DefaultMaxTilt         = 0.15 // rad ≈ 8.6°
-	DefaultAttKp           = 1.5  // rad gimbala na 1 rad błędu Angle
-	DefaultAttKd           = 0.4  // rad gimbala na 1 rad/s ω (tłumienie)
-	DefaultMaxGimbalAngle  = 0.20 // rad — ten sam limit co w rocket
+	DefaultPosKp           = 0.16  // (m/s) na 1 m błędu X → desiredVx
+	DefaultMaxLateralSpeed = 37.0  // m/s  max prędkość w X
+	DefaultVelKp           = 0.07  // rad na 1 m/s błędu prędkości → Angle
+	DefaultVelKi           = 0.014 // rad na 1 m (całka błędu Vx [m/s·s] → Angle); Ti = VelKp/VelKi = 5 s
+	DefaultMaxTilt         = 0.37  // rad ≈ 21°
+	DefaultAttKp           = 3.0   // rad gimbala na 1 rad błędu Angle
+	DefaultAttKd           = 1.9   // rad gimbala na 1 rad/s ω (tłumienie)
+	DefaultMaxGimbalAngle  = 0.26  // rad — ten sam limit co w rocket
 )
 
 // LateralConfig trzyma parametry regulatora ruchu bocznego.
@@ -17,6 +18,7 @@ type LateralConfig struct {
 	PosKp           float64 `json:"posKp"`           // zysk mapowania błędu X na desiredVx
 	MaxLateralSpeed float64 `json:"maxLateralSpeed"` // ograniczenie |desiredVx| [m/s]
 	VelKp           float64 `json:"velKp"`           // zysk mapowania błędu prędkości na kąt [rad/(m/s)]
+	VelKi           float64 `json:"velKi"`           // zysk całki błędu prędkości na kąt [rad/m]; 0 = sam P
 	MaxTilt         float64 `json:"maxTilt"`         // ograniczenie |angleCmd| [rad]
 }
 
@@ -32,6 +34,7 @@ var DefaultLateralConfig = LateralConfig{
 	PosKp:           DefaultPosKp,
 	MaxLateralSpeed: DefaultMaxLateralSpeed,
 	VelKp:           DefaultVelKp,
+	VelKi:           DefaultVelKi,
 	MaxTilt:         DefaultMaxTilt,
 }
 
@@ -59,11 +62,21 @@ func LateralDesiredVx(posX float64, cfg LateralConfig) float64 {
 	return clamp(-cfg.PosKp*posX, -cfg.MaxLateralSpeed, cfg.MaxLateralSpeed)
 }
 
-// LateralAngleFromVx wylicza komendę kąta rakiety angleCmd
-// z błędu prędkości bocznej i konfiguracji regulatora bocznego.
-func LateralAngleFromVx(velX, desiredVx float64, cfg LateralConfig) float64 {
-	u := -cfg.VelKp * (velX - desiredVx)
-	return clamp(u, -cfg.MaxTilt, cfg.MaxTilt)
+// LateralAngleFromVx wylicza komendę kąta rakiety angleCmd regulatorem PI
+// z błędu prędkości bocznej i zwraca nową wartość całki błędu. Stan (integ)
+// przechowuje wywołujący (Session), więc funkcja pozostaje bezstanowa.
+// Anti-windup: całka jest ograniczona do ±MaxTilt/VelKi, czyli człon I sam
+// nigdy nie przekroczy autorytetu kąta. Gdy VelKi == 0, całka jest zerowana
+// i regulator działa jak sam P.
+func LateralAngleFromVx(velX, desiredVx, integ, dt float64, cfg LateralConfig) (angleCmd, newInteg float64) {
+	e := velX - desiredVx
+	if cfg.VelKi <= 0 {
+		return clamp(-cfg.VelKp*e, -cfg.MaxTilt, cfg.MaxTilt), 0
+	}
+	limit := cfg.MaxTilt / cfg.VelKi
+	newInteg = clamp(integ+e*dt, -limit, limit)
+	u := -(cfg.VelKp*e + cfg.VelKi*newInteg)
+	return clamp(u, -cfg.MaxTilt, cfg.MaxTilt), newInteg
 }
 
 // AttitudeGimbal liczy komendę gimbala z regulatora PD postawy
