@@ -263,12 +263,22 @@ func TestHullHitsTowerHit(t *testing.T) {
 	}
 }
 
-// TestHullMaxXEnvelope: przy θ=0 envelope = X + HullRadius.
+// TestHullMaxXEnvelope: envelope = max(cx) + HullRadius (pełny dysk, jak HullHitsTower).
 func TestHullMaxXEnvelope(t *testing.T) {
 	got := HullMaxX(0, 80, 0)
 	want := HullRadius
 	if math.Abs(got-want) > 1e-9 {
 		t.Fatalf("θ=0: HullMaxX=%v, oczekiwane %v", got, want)
+	}
+	// θ=−π/2: oś w −X; max cx = x + HullAft·sin = −HullAft (s=HullAft), + r.
+	got = HullMaxX(0, 80, -math.Pi/2)
+	want = -HullAft + HullRadius // 35 + 4.5
+	if math.Abs(got-want) > 1e-9 {
+		t.Fatalf("θ=-π/2: HullMaxX=%v, oczekiwane %v", got, want)
+	}
+	// Stary wzór r|cos θ| dawałby tu −HullAft (bez promienia).
+	if math.Abs(got-(-HullAft)) < 1e-9 {
+		t.Fatal("θ=-π/2: envelope bez promienia — regresja prostokątnego wzoru")
 	}
 }
 

@@ -25,15 +25,16 @@ const (
 )
 
 // HullMaxX zwraca najbardziej wysunięty w +X punkt pochylonego kadłuba
-// (oś HullAft…HullNose, promień HullRadius) spośród punktów poniżej
-// szczytu wieży (TowerTop + zapas); −Inf gdy cały kadłub jest wyżej.
+// (oś HullAft…HullNose, dyski o promieniu HullRadius — jak HullHitsTower)
+// spośród stacji poniżej szczytu wieży (TowerTop + zapas); −Inf gdy cały
+// kadłub jest wyżej. Max X dysku to zawsze cx+HullRadius (nie r|cos θ|).
 func HullMaxX(x, y, angle float64) float64 {
 	sin, cos := math.Sin(angle), math.Cos(angle)
 	best := math.Inf(-1)
 	top := TowerTop + hullTopSlack
 	for s := HullAft; s <= HullNose; s++ {
 		if y+s*cos < top {
-			best = math.Max(best, x+s*sin+HullRadius*math.Abs(cos))
+			best = math.Max(best, x+s*sin+HullRadius)
 		}
 	}
 	return best
