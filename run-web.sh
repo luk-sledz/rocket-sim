@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Start serwera wizualizacji + otwarcie przeglądarki.
-# Użycie: ./run-web.sh   (albo: bash run-web.sh)
-set -e
+# Uruchamia serwer wizualizacji (cmd/web) i otwiera przeglądarkę.
+# Użycie: ./run-web.sh
+set -euo pipefail
 cd "$(dirname "$0")"
 
 URL="http://localhost:8080"
 PORT=8080
 
-# Stary proces na :8080 = stary kod (np. zamrożona telemetria przy łapaniu).
+# Zwolnij port, jeśli stary proces nadal nasłuchuje.
 if command -v fuser >/dev/null 2>&1; then
   fuser -k "${PORT}/tcp" >/dev/null 2>&1 || true
 elif command -v lsof >/dev/null 2>&1; then
@@ -16,7 +16,6 @@ elif command -v lsof >/dev/null 2>&1; then
 fi
 sleep 0.2
 
-# Otwórz przeglądarkę po krótkiej chwili (serwer musi zdążyć wstać).
 (sleep 1 && xdg-open "$URL") >/dev/null 2>&1 &
 
 echo "Serwer: $URL  (Ctrl+C = stop)"

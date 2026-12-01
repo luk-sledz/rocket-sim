@@ -1,3 +1,8 @@
+// Package rocket modeluje rakietę 2D w skali Starship: dynamikę z TVC,
+// zużycie paliwa, aerodynamikę w osiach wiatru oraz kryteria soft catch.
+//
+// Pakiet nie zna regulatorów ani sesji — to czysty „plant”. Kolizje:
+// collide.go. Równania aero: docs/physics/aero.md.
 package rocket
 
 import (
@@ -56,8 +61,8 @@ type Rocket struct {
 	AngleCmd    float64  // kąt nachylenia rakiety żądany [rad]
 	AngularVel  float64  // prędkość kątowa rakiety [rad/s]
 	GimbalAngle float64  // kąt gimbala względem kadłuba [rad]
-	Inertia     float64  // I
-	LeverArm    float64  // L — dźwignia od środka masy do dyszy
+	Inertia     float64  // moment bezwładności I [kg·m²]
+	LeverArm    float64  // L — dźwignia od środka masy do dyszy [m]
 	GimbalCmd   float64  // żądany kąt gimbala [rad]
 	MaxGimbal   float64  // limit |GimbalAngle| [rad]
 	DragCd      float64  // współczynnik oporu Cd
@@ -76,7 +81,8 @@ func clamp(x, lo, hi float64) float64 {
 	return x
 }
 
-// New tworzy rakietę. + sprawdza poprawność parametrów.
+// New tworzy rakietę z podanymi warunkami początkowymi i parametrami napędu.
+// Panic, gdy dryMass ≤ 0, fuel < 0, maxThrust < 0 albo isp ≤ 0.
 func New(pos, vel vec.Vec2, dryMass, fuel, maxThrust, isp float64) *Rocket {
 	if dryMass <= 0 {
 		panic("rocket: dryMass musi być > 0")
@@ -139,7 +145,8 @@ func (r *Rocket) AirVel() vec.Vec2 {
 	return r.Vel.Sub(r.Wind)
 }
 
-// Zwraca kąt z którego napływa powietrze na rakietę
+// AttackAngle zwraca nieznakowany kąt ataku α_d ∈ [0, π] między osią kadłuba
+// a kierunkiem prędkości względem powietrza (AirVel). Przy |v_rel| = 0 zwraca 0.
 func (r *Rocket) AttackAngle() float64 {
 	v := r.AirVel()
 	speed := v.Len()
@@ -182,8 +189,7 @@ func (r *Rocket) LiftCoeff() float64 {
 	return 0.5 * (r.DragCd90 - r.DragCd) * math.Sin(2*alpha)
 }
 
-// Zwraca siłę dragu [N], Fd = −q·Cd·S·û_vel;
-
+// DragForce zwraca siłę oporu [N]: Fd = −q·Cd·S·û_vel.
 func (r *Rocket) DragForce() vec.Vec2 {
 	v := r.AirVel()
 	speed := v.Len()
@@ -197,7 +203,7 @@ func (r *Rocket) DragForce() vec.Vec2 {
 	return vec.Vec2{X: fd * ux, Y: fd * uy}
 }
 
-// Zwraca siłę liftu [N], Fl = q·Cl·S·û_perp; û_perp = (−uy, ux).
+// LiftForce zwraca siłę nośną [N]: Fl = q·Cl·S·û_perp, û_perp = (−uy, ux).
 func (r *Rocket) LiftForce() vec.Vec2 {
 	v := r.AirVel()
 	speed := v.Len()
@@ -211,13 +217,14 @@ func (r *Rocket) LiftForce() vec.Vec2 {
 	return vec.Vec2{X: fl * (-uy), Y: fl * ux}
 }
 
-// AeroForce zwraca siłę aero [N] w osiach świata.
-// Uzasadnienie modelu i źródła: docs/physics/aero.md
+// AeroForce zwraca sumę oporu i siły nośnej [N] w osiach świata.
+// Model i źródła: docs/physics/aero.md.
 func (r *Rocket) AeroForce() vec.Vec2 {
 	return r.DragForce().Add(r.LiftForce())
 }
 
-// Step symuluje kolejny krok symulacji.
+// Step całkuje dynamikę o dt [s]: gimbal z limitem rate, TVC, aero, paliwo.
+// Przy Pos.Y < 0 przycina pozycję do ziemi i zeruje prędkość.
 func (r *Rocket) Step(dt float64) {
 	if !r.Alive() || dt <= 0 {
 		return

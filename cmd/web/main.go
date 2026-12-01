@@ -1,3 +1,7 @@
+// Program web uruchamia serwer HTTP/WebSocket z UI Three.js (katalog web/).
+//
+//	go run ./cmd/web
+//	# albo: ./run-web.sh
 package main
 
 import (
@@ -6,8 +10,7 @@ import (
 )
 
 func main() {
-	// ListenAndServe blokuje: proces żyje, dopóki serwer działa (lub padnie błąd).
 	if err := server.ListenAndServe(":8080", "web"); err != nil {
-		log.Fatal(err) // wypisuje błąd i zakończa z kodem ≠ 0
+		log.Fatal(err)
 	}
 }

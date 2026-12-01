@@ -1,3 +1,10 @@
+// Program simulator odpala lot w terminalu bez UI: kaskada catch
+// (wysokość → boczny → postawa) i log telemetrii co 0.5 s.
+//
+//	go run ./cmd/simulator
+//
+// Pełny przebieg z fazami freefall/flip: sesja w internal/server
+// albo wizualizacja przez cmd/web.
 package main
 
 import (
@@ -8,7 +15,6 @@ import (
 )
 
 func main() {
-	// WSTĘPNE WARUNKI:
 	pos := vec.Vec2{X: -100, Y: 1000}
 	vel := vec.Vec2{Y: -100}
 	r := rocket.NewStarship(pos, vel)

@@ -1,9 +1,9 @@
 // Package vec zawiera podstawowe operacje na wektorach 2D.
 //
-// Wszystkie wartości są w jednostkach SI - znaczenie wektora zależy od kontekstu
-// (pozycja [m], prędkość [m/s], przyspieszenie [m/s^2], siła [N]).
+// Wszystkie wartości są w jednostkach SI — znaczenie wektora zależy od kontekstu
+// (pozycja [m], prędkość [m/s], przyspieszenie [m/s²], siła [N]).
 //
-// Konwencja osi: X - poziomo, Y - w górę (wysokość nad ziemią).
+// Konwencja osi: X — poziomo, Y — w górę (wysokość nad ziemią).
 package vec
 
 import "math"

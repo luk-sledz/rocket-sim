@@ -1,6 +1,6 @@
-# Referencje
+# Bibliografia
 
-Źródła koncepcji crossflow / smukłych ciał przy dużym kącie ataku, wykorzystanych w [`docs/physics/aero.md`](../physics/aero.md). Preferowane są **strony cytowań NTRS**; pliki PDF należy pobierać z poziomu strony raportu (bezpośrednie adresy `/api/.../downloads/` bywają zawodne).
+Źródła koncepcji crossflow / smukłych ciał przy dużym kącie ataku, wykorzystanych w modelu z [`docs/physics/aero.md`](../physics/aero.md). Preferowane są **strony cytowań NTRS**; PDF pobieraj ze strony raportu (bezpośrednie adresy `/api/.../downloads/` bywają zawodne).
 
 ## Raporty techniczne NASA
 

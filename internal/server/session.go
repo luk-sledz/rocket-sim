@@ -1,3 +1,9 @@
+// Package server łączy plant (rocket), wiatr i regulatory w jedną sesję
+// symulacji: fazy freefall → flip → catch, walidację konfiguracji,
+// telemetrię oraz serwer HTTP/WebSocket dla UI.
+//
+// Źródło prawdy parametrów domyślnych: DefaultSessionConfig.
+// Przegląd faz: docs/control/README.md.
 package server
 
 import (

@@ -8,10 +8,10 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-// upgrader to konwertuje HTTP na WebSocket
+// upgrader podnosi połączenie HTTP do WebSocket.
 var upgrader = websocket.Upgrader{}
 
-// clientMsg to wiadomość od klienta.
+// clientMsg to wiadomość sterująca od klienta UI.
 // Typy: "start" | "pause" | "reset" | "set_params" | "reset_params".
 type clientMsg struct {
 	Type     string         `json:"type"`
@@ -19,7 +19,8 @@ type clientMsg struct {
 	ResetSim bool           `json:"resetSim,omitempty"` // po set_params/reset_params: Reset() lotu
 }
 
-// obsługa WebSocket
+// handleWS obsługuje jedno połączenie WebSocket: komendy od klienta
+// i telemetrię State() z częstością ~60 Hz.
 func handleWS(s *Session) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		conn, err := upgrader.Upgrade(w, r, nil)
@@ -81,13 +82,13 @@ func handleWS(s *Session) http.HandlerFunc {
 	}
 }
 
-// uruchamia HTTP na addr i serwuje pliki z webRoot (np. "web").
+// ListenAndServe uruchamia pętlę sesji, endpoint /ws oraz serwowanie
+// plików statycznych z webRoot (np. "web") na adresie addr.
 func ListenAndServe(addr, webRoot string) error {
-	mux := http.NewServeMux() // tablica tras: ścieżka → handler
+	mux := http.NewServeMux()
 	s := NewSession()
 	go s.Run(0.005)
 	mux.HandleFunc("/ws", handleWS(s))
-	// wszytkie pliki z katalogu web
 	mux.Handle("/", http.FileServer(http.Dir(webRoot)))
 
 	return http.ListenAndServe(addr, mux)

@@ -29,7 +29,7 @@ type Config struct {
 	GustPeriod float64 `json:"gustPeriod"` // T [s], używane tylko dla TypeGust
 }
 
-// DefaultConfig to brak wiatru — symulacja zachowuje się jak przed dodaniem wiatru.
+// DefaultConfig to brak wiatru (stały, Speed = 0).
 var DefaultConfig = Config{Type: TypeConstant, Speed: 0, GustPeriod: 10}
 
 // ValidType zwraca true dla znanych typów wiatru.
