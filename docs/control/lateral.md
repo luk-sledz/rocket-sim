@@ -38,12 +38,12 @@ Stan całki przechowuje `Session.latInteg`; jest zerowany przy resecie i przy pr
 | Symbol | Pole `LateralConfig` | Domyślnie | Zakres |
 |---|---|---|---|
 | \(K_{p,x}\) | `PosKp` | 0.3 1/s | 0–0.5 |
-| \(V_{max}\) | `MaxLateralSpeed` | 99 m/s | 10–100 |
-| \(a_x\) | `BrakeAccel` | 4.98 m/s² | 0–5 |
+| \(V_{max}\) | `MaxLateralSpeed` | 99 m/s | 10–150 |
+| \(a_x\) | `BrakeAccel` | 4.98 m/s² | 0–10 |
 | \(K_p\) | `VelKp` | 0.0358 rad/(m/s) | 0–0.08 |
 | \(K_i\) | `VelKi` | 0.0022 rad/m | 0–0.008 |
-| — | `IntegZone` | 3.62 m/s | 0.1–4 |
-| \(\theta_{max}\) | `MaxTilt` | 0.8 rad | 0.1–0.8 |
+| — | `IntegZone` | 3.62 m/s | 0.1–6 |
+| \(\theta_{max}\) | `MaxTilt` | 0.8 rad | 0.1–1.2 |
 
 ## Ograniczenia pasma
 

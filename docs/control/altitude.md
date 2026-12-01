@@ -28,6 +28,6 @@ Człon \(g\) kompensuje ciężar, a dzielenie przez \(\cos\theta\) kompensuje ut
 |---|---|---|---|
 | \(a\) | `BrakeAccel` | 4.8 m/s² | 1–12 |
 | \(\tau\) | `Tau` | 0.92 s | 0.3–3 |
-| \(K_v\) | `VelKp` | 5.19 1/s | 0.5–6 |
+| \(K_v\) | `VelKp` | 5.19 1/s | 0.5–10 |
 
 \(a\) musi pozostawać wyraźnie poniżej możliwości silników (\(T_{max}/m - g \approx 40\) m/s²), aby regulator miał zapas na kompensację zakłóceń i pochylenia.
