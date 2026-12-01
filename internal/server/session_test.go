@@ -25,14 +25,14 @@ func TestSanitizeSessionConfigClamp(t *testing.T) {
 	if err == nil {
 		t.Fatal("oczekiwany błąd przy NaN")
 	}
-	if got.Altitude.VelKp != 6 {
-		t.Fatalf("Altitude.VelKp clamp: got %v want 6", got.Altitude.VelKp)
+	if got.Altitude.VelKp != 10 {
+		t.Fatalf("Altitude.VelKp clamp: got %v want 10", got.Altitude.VelKp)
 	}
 	if got.Altitude.Tau != 0.3 {
 		t.Fatalf("Altitude.Tau clamp: got %v want 0.3", got.Altitude.Tau)
 	}
-	if got.Lateral.MaxTilt != 0.8 {
-		t.Fatalf("MaxTilt clamp: got %v want 0.8", got.Lateral.MaxTilt)
+	if got.Lateral.MaxTilt != 1.2 {
+		t.Fatalf("MaxTilt clamp: got %v want 1.2", got.Lateral.MaxTilt)
 	}
 	if got.Attitude.MaxGimbalAngle != rocket.DefaultMaxGimbalAngle {
 		t.Fatalf("MaxGimbalAngle clamp: got %v want %v", got.Attitude.MaxGimbalAngle, rocket.DefaultMaxGimbalAngle)
@@ -82,6 +82,57 @@ func TestSetConfigAffectsThrottle(t *testing.T) {
 
 	if thrHard <= thrSoft {
 		t.Fatalf("większe VelKp → większy throttle przy Y=50: soft=%v hard=%v", thrSoft, thrHard)
+	}
+}
+
+// TestSessionCrashesOnGroundHit: kontakt kapsuły z ziemią → crashed (COM jeszcze wysoko).
+func TestSessionCrashesOnGroundHit(t *testing.T) {
+	s := NewSession()
+	yGnd := -rocket.HullAft + rocket.HullRadius // dół kapsuły na Y=0
+	s.mu.Lock()
+	s.r = rocket.NewStarship(vec.Vec2{X: 0, Y: yGnd}, vec.Vec2{})
+	s.running = true
+	s.caught = false
+	s.crashed = false
+	s.catching = false
+	s.hold = 0
+	s.phase = PhaseCatch
+	s.mu.Unlock()
+
+	s.Tick(0.01)
+	st := s.State()
+	if !st.Crashed {
+		t.Fatalf("oczekiwane crashed po HitsGround; X=%.1f Y=%.1f", st.X, st.Y)
+	}
+	if st.Y <= 0 {
+		t.Fatal("crash o ziemię nie powinien wymagać COM na Y=0")
+	}
+}
+
+// TestSessionCrashesOnTowerHit: kolizja kadłuba z AABB wieży → crashed, bez caught.
+func TestSessionCrashesOnTowerHit(t *testing.T) {
+	s := NewSession()
+	s.mu.Lock()
+	// Pion przy ścianie: promień 4.5 m wchodzi w TowerFaceX=18.
+	s.r = rocket.NewStarship(vec.Vec2{X: rocket.TowerFaceX - 2, Y: 80}, vec.Vec2{})
+	s.running = true
+	s.caught = false
+	s.crashed = false
+	s.catching = false
+	s.hold = 0
+	s.phase = PhaseCatch
+	s.mu.Unlock()
+
+	s.Tick(0.01)
+	st := s.State()
+	if !st.Crashed {
+		t.Fatalf("oczekiwane crashed po HitsTower; X=%.1f Y=%.1f", st.X, st.Y)
+	}
+	if st.Caught {
+		t.Fatal("uderzenie w wieżę nie powinno dać caught")
+	}
+	if st.Y <= 0 {
+		t.Fatal("crash w wieżę nie powinien clampować do ziemi")
 	}
 }
 
@@ -363,20 +414,6 @@ const (
 	hullMaxCatchTilt = 0.26
 )
 
-// hullMaxX zwraca najbardziej wysunięty w +X punkt pochylonego kadłuba
-// (oś od −25 m do +35 m względem COM, promień 4.5 m) spośród punktów poniżej
-// szczytu wieży (140 m + zapas); −Inf gdy cały kadłub jest wyżej.
-func hullMaxX(x, y, angle float64) float64 {
-	sin, cos := math.Sin(angle), math.Cos(angle)
-	best := math.Inf(-1)
-	for s := -25.0; s <= 35; s++ {
-		if y+s*cos < 142 {
-			best = math.Max(best, x+s*sin+4.5*math.Abs(cos))
-		}
-	}
-	return best
-}
-
 // TestSessionKeepsClearOfTower sprawdza dla domyślnych nastaw, że pochylony kadłub
 // nigdy nie wchodzi w wieżę (X > hullClearX poniżej jej szczytu), a w oknie chwytu
 // pochylenie mieści się w tolerancji ramion. Scenariusze: belly flop z wiatrem
@@ -426,7 +463,7 @@ func TestSessionKeepsClearOfTower(t *testing.T) {
 			maxX, catchTilt := math.Inf(-1), 0.0
 			for s.t < 150 && !s.caught && !s.crashed {
 				s.Tick(0.005)
-				maxX = math.Max(maxX, hullMaxX(s.r.Pos.X, s.r.Pos.Y, s.r.Angle))
+				maxX = math.Max(maxX, rocket.HullMaxX(s.r.Pos.X, s.r.Pos.Y, s.r.Angle))
 				if s.catching {
 					catchTilt = math.Max(catchTilt, math.Abs(s.r.Angle))
 				}
@@ -546,7 +583,7 @@ func TestBellyFlopCatches(t *testing.T) {
 			maxX, catchTilt := math.Inf(-1), 0.0
 			for s.t < 120 && !s.caught && !s.crashed {
 				s.Tick(0.005)
-				maxX = math.Max(maxX, hullMaxX(s.r.Pos.X, s.r.Pos.Y, s.r.Angle))
+				maxX = math.Max(maxX, rocket.HullMaxX(s.r.Pos.X, s.r.Pos.Y, s.r.Angle))
 				if s.catching {
 					catchTilt = math.Max(catchTilt, math.Abs(s.r.Angle))
 				}

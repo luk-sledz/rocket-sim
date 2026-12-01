@@ -51,4 +51,5 @@ Okno chwytu: \(|X| \le 5\) m, \(|Y - 125| \le 1.5\) m, \(|V_y| \le 1\) m/s, utrz
 - Fizyka
   - [Aerodynamika](physics/aero.md)
   - [Wiatr](physics/wind.md)
+  - [Kolizje 2D](physics/collision.md)
 - [Bibliografia](refs/README.md)

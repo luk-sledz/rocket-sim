@@ -344,6 +344,199 @@ function updatePlume(dt, th) {
   }
 }
 
+// ---------- Wybuch przy crashed (trigger z telemetrii serwera) ----------
+const EXPLOSION_N = 96;
+const DEBRIS_N = 28;
+const explosionGroup = new THREE.Group();
+explosionGroup.visible = false;
+scene.add(explosionGroup);
+const boomFlash = new THREE.Mesh(
+  new THREE.SphereGeometry(1, 16, 12),
+  new THREE.MeshBasicMaterial({
+    color: 0xffaa44, transparent: true, opacity: 0,
+    depthWrite: false, blending: THREE.AdditiveBlending,
+  })
+);
+explosionGroup.add(boomFlash);
+const boomCore = new THREE.Mesh(
+  new THREE.SphereGeometry(1, 12, 10),
+  new THREE.MeshBasicMaterial({
+    color: 0xfff0c0, transparent: true, opacity: 0,
+    depthWrite: false, blending: THREE.AdditiveBlending,
+  })
+);
+explosionGroup.add(boomCore);
+const boom = [];
+for (let i = 0; i < EXPLOSION_N; i++) {
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: softTex, transparent: true, depthWrite: false,
+    blending: THREE.AdditiveBlending, opacity: 0,
+  }));
+  s.visible = false;
+  explosionGroup.add(s);
+  boom.push({ s, age: 0, life: 0, vx: 0, vy: 0, vz: 0, kind: "fire" });
+}
+const debrisGeo = new THREE.BoxGeometry(1, 1, 1);
+const debris = [];
+for (let i = 0; i < DEBRIS_N; i++) {
+  const mat = new THREE.MeshBasicMaterial({
+    color: 0x1a1a1a, transparent: true, opacity: 0, depthWrite: false,
+  });
+  const m = new THREE.Mesh(debrisGeo, mat);
+  m.visible = false;
+  explosionGroup.add(m);
+  debris.push({
+    m, age: 0, life: 0, vx: 0, vy: 0, vz: 0,
+    rx: 0, ry: 0, rz: 0, sx: 1, sy: 1, sz: 1,
+  });
+}
+const boomHot = new THREE.Color(0xfff2aa);
+const boomMid = new THREE.Color(0xff6622);
+const boomCool = new THREE.Color(0x331100);
+const debrisDark = new THREE.Color(0x111111);
+const debrisAsh = new THREE.Color(0x3a2a22);
+let boomActive = false;
+let wasCrashed = false;
+
+// clearExplosion chowa VFX i przywraca widoczność rakiety.
+function clearExplosion() {
+  boomActive = false;
+  explosionGroup.visible = false;
+  boomFlash.material.opacity = 0;
+  boomFlash.scale.set(1, 1, 1);
+  boomCore.material.opacity = 0;
+  boomCore.scale.set(1, 1, 1);
+  for (const p of boom) {
+    p.age = p.life;
+    p.s.visible = false;
+    p.s.material.opacity = 0;
+  }
+  for (const d of debris) {
+    d.age = d.life;
+    d.m.visible = false;
+    d.m.material.opacity = 0;
+  }
+  rocket.visible = true;
+}
+
+// startExplosion odpala ogień + czarne odłamki w pozycji świata (pose przy crashu).
+function startExplosion(x, y) {
+  clearExplosion();
+  boomActive = true;
+  rocket.visible = false;
+  killPlume();
+  explosionGroup.position.set(x, y, 0);
+  explosionGroup.visible = true;
+  boomFlash.material.opacity = 1;
+  boomFlash.scale.set(8, 8, 8);
+  boomCore.material.opacity = 1;
+  boomCore.scale.set(3, 3, 3);
+  for (const p of boom) {
+    const speed = 35 + Math.random() * 90;
+    const theta = Math.random() * Math.PI * 2;
+    const phi = (Math.random() - 0.35) * Math.PI;
+    p.life = 0.7 + Math.random() * 0.9;
+    p.age = 0;
+    p.vx = Math.cos(theta) * Math.cos(phi) * speed;
+    p.vy = Math.sin(phi) * speed + 20 + Math.random() * 25;
+    p.vz = Math.sin(theta) * Math.cos(phi) * speed;
+    p.s.position.set(
+      (Math.random() - 0.5) * 8,
+      (Math.random() - 0.5) * 8,
+      (Math.random() - 0.5) * 8
+    );
+    p.s.visible = true;
+    const s0 = 8 + Math.random() * 10;
+    p.s.scale.set(s0, s0, 1);
+    p.s.material.color.copy(boomHot);
+    p.s.material.opacity = 0.95;
+  }
+  for (const d of debris) {
+    const speed = 20 + Math.random() * 70;
+    const theta = Math.random() * Math.PI * 2;
+    const phi = (Math.random() - 0.2) * Math.PI;
+    d.life = 1.4 + Math.random() * 1.6;
+    d.age = 0;
+    d.vx = Math.cos(theta) * Math.cos(phi) * speed;
+    d.vy = Math.sin(phi) * speed + 15 + Math.random() * 35;
+    d.vz = Math.sin(theta) * Math.cos(phi) * speed;
+    d.rx = (Math.random() - 0.5) * 14;
+    d.ry = (Math.random() - 0.5) * 14;
+    d.rz = (Math.random() - 0.5) * 14;
+    d.sx = 1.2 + Math.random() * 4.5;
+    d.sy = 0.6 + Math.random() * 3.5;
+    d.sz = 0.6 + Math.random() * 3.5;
+    d.m.scale.set(d.sx, d.sy, d.sz);
+    d.m.position.set(
+      (Math.random() - 0.5) * 6,
+      (Math.random() - 0.5) * 10,
+      (Math.random() - 0.5) * 6
+    );
+    d.m.rotation.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
+    d.m.material.color.copy(Math.random() < 0.7 ? debrisDark : debrisAsh);
+    d.m.material.opacity = 0.95;
+    d.m.visible = true;
+  }
+}
+
+// updateExplosion animuje flash, ogień i odłamki; po wygaszeniu chowa grupę.
+function updateExplosion(dt) {
+  if (!boomActive) return;
+  let alive = false;
+  boomFlash.material.opacity = Math.max(0, boomFlash.material.opacity - dt * 1.1);
+  const fs = boomFlash.scale.x + dt * 55;
+  boomFlash.scale.set(fs, fs, fs);
+  boomCore.material.opacity = Math.max(0, boomCore.material.opacity - dt * 2.2);
+  const cs = boomCore.scale.x + dt * 28;
+  boomCore.scale.set(cs, cs, cs);
+  if (boomFlash.material.opacity > 0.02 || boomCore.material.opacity > 0.02) alive = true;
+  for (const p of boom) {
+    if (p.age >= p.life) {
+      p.s.visible = false;
+      p.s.material.opacity = 0;
+      continue;
+    }
+    alive = true;
+    p.age += dt;
+    const k = Math.min(p.age / p.life, 1);
+    p.s.position.x += p.vx * dt;
+    p.s.position.y += p.vy * dt;
+    p.s.position.z += p.vz * dt;
+    p.vy -= 12 * dt;
+    p.vx *= 1 - 0.35 * dt;
+    p.vz *= 1 - 0.35 * dt;
+    const size = (8 + 28 * k) * (1 - 0.25 * k);
+    p.s.scale.set(size, size, 1);
+    if (k < 0.35) p.s.material.color.copy(boomHot).lerp(boomMid, k / 0.35);
+    else p.s.material.color.copy(boomMid).lerp(boomCool, (k - 0.35) / 0.65);
+    p.s.material.opacity = (1 - k) * (1 - k) * 0.95;
+  }
+  for (const d of debris) {
+    if (d.age >= d.life) {
+      d.m.visible = false;
+      d.m.material.opacity = 0;
+      continue;
+    }
+    alive = true;
+    d.age += dt;
+    const k = Math.min(d.age / d.life, 1);
+    d.m.position.x += d.vx * dt;
+    d.m.position.y += d.vy * dt;
+    d.m.position.z += d.vz * dt;
+    d.vy -= 55 * dt;
+    d.vx *= 1 - 0.2 * dt;
+    d.vz *= 1 - 0.2 * dt;
+    d.m.rotation.x += d.rx * dt;
+    d.m.rotation.y += d.ry * dt;
+    d.m.rotation.z += d.rz * dt;
+    d.m.material.opacity = (1 - k) * 0.95;
+  }
+  if (!alive) {
+    boomActive = false;
+    explosionGroup.visible = false;
+  }
+}
+
 scene.add(rocket);
 
 // modelOffset: korekty skali/orientacji modelu NIE mieszają się z
@@ -410,7 +603,7 @@ const LIVE_FIELDS = [
   { key: "angularVel", label: "Prędkość kątowa ω", width: 17, fmt: (s) => `ω =${fmtNum(s.angularVel * RAD2DEG, 1, 6)} °/s` },
   { key: "gimbal", label: "Gimbal δg", width: 16, fmt: (s) => `δg =${fmtNum(s.gimbal * RAD2DEG, 1, 5)} °` },
   { key: "throttle", label: "Przepustnica", width: 14, fmt: (s) => `thr =${fmtNum(s.throttle * 100, 0, 4)} %` },
-  { key: "fuel", label: "Paliwo", width: 16, fmt: (s) => `m_f =${fmtNum(s.fuel, 0, 6)} kg` },
+  { key: "fuel", label: "Paliwo", width: 16, fmt: (s) => `Masa paliwa =${fmtNum(s.fuel, 0, 6)} kg` },
   { key: "fd", label: "Opór Fd", width: 14, fmt: (s) => `Fd =${fmtNum(s.fd, 0, 7)} N` },
   { key: "fl", label: "Nośna Fl", width: 14, fmt: (s) => `Fl =${fmtNum(s.fl, 0, 7)} N` },
   { key: "cd", label: "Wsp. oporu Cd", width: 11, fmt: (s) => `Cd =${fmtNum(s.cd, 2, 6)}` },
@@ -430,6 +623,7 @@ const uiState = {
     vertical: true,
     lateral: false,
     attitude: true,
+    throttle: true,
     aero: false,
     traj: true,
     // zoom[id]: >1 przybliża, 1 = Auto (dopasuj do danych)
@@ -554,6 +748,13 @@ const CHART_PRESETS = [
     series: [
       { key: "angle", label: "Pochylenie θ [°]" },
       { key: "gimbal", label: "Gimbal δg [°]" },
+    ],
+  },
+  {
+    id: "throttle",
+    title: "Przepustnica",
+    series: [
+      { key: "throttle", label: "Przepustnica [-]" },
     ],
   },
   {
@@ -1248,13 +1449,23 @@ function animate() {
   lastT = now;
 
   if (latest) {
-    rocket.position.set(latest.x, latest.y, 0);
-    rocket.rotation.z = -latest.angle;
+    // Rising edge crashed → VFX; spadek / reset → sprzątanie.
+    if (latest.crashed && !wasCrashed) {
+      startExplosion(latest.x, latest.y);
+    } else if (!latest.crashed && wasCrashed) {
+      clearExplosion();
+    }
+    wasCrashed = !!latest.crashed;
 
-    // Gasimy dopiero po caught/crashed — podczas catching telemetria i silniki dalej żyją.
-    const th = (latest.caught || latest.crashed) ? 0 : latest.throttle;
+    if (rocket.visible) {
+      rocket.position.set(latest.x, latest.y, 0);
+      rocket.rotation.z = -latest.angle;
+    }
+
+    // Gasimy po caught/crashed albo bez paliwa (serwer też zeruje Throttle w Step).
+    const th = (latest.caught || latest.crashed || latest.fuel <= 0) ? 0 : latest.throttle;
     const len = Math.max(th * FLAME_MAX, 0.001);
-    const on = th > 0.02;
+    const on = th > 0.02 && rocket.visible;
     flameGroup.visible = on;
     // Rdzeń: ~15% długości pióropusza, podstawa przy dyszy.
     const coreLen = Math.max(len * 0.15, 0.001);
@@ -1264,8 +1475,10 @@ function animate() {
     updatePlume(dt, th);
     if (on) needsRender = true; // płomień animuje się sam (cząstki)
 
-    follow(rocket.position);
+    follow(rocket.visible ? rocket.position : explosionGroup.position);
   }
+  updateExplosion(dt);
+  if (boomActive) needsRender = true;
   updateArms(dt, !!(latest?.catching || latest?.caught));
 
   controls.update();
@@ -1320,7 +1533,7 @@ const PARAM_SECTIONS = [
         fields: [
           { path: ["altitude", "brakeAccel"], label: "Hamowanie Y a [m/s²]", min: 1, max: 12, step: 0.1 },
           { path: ["altitude", "tau"], label: "Stała dojścia τ [s]", min: 0.3, max: 3, step: 0.01 },
-          { path: ["altitude", "velKp"], label: "Kp prędkości Vy [1/s]", min: 0.5, max: 6, step: 0.01 },
+          { path: ["altitude", "velKp"], label: "Kp prędkości Vy [1/s]", min: 0.5, max: 10, step: 0.01 },
         ],
       },
       {
@@ -1328,12 +1541,12 @@ const PARAM_SECTIONS = [
         group: "Pozycja boczna",
         fields: [
           { path: ["lateral", "posKp"], label: "Kp pozycji X", min: 0, max: 0.5, step: 0.01 },
-          { path: ["lateral", "maxLateralSpeed"], label: "Max |Vx| [m/s]", min: 10, max: 100, step: 1 },
-          { path: ["lateral", "brakeAccel"], label: "Hamowanie X [m/s²]", min: 0, max: 5, step: 0.01 },
+          { path: ["lateral", "maxLateralSpeed"], label: "Max |Vx| [m/s]", min: 10, max: 150, step: 1 },
+          { path: ["lateral", "brakeAccel"], label: "Hamowanie X [m/s²]", min: 0, max: 10, step: 0.01 },
           { path: ["lateral", "velKp"], label: "Kp prędkości Vx", min: 0, max: 0.08, step: 0.0001 },
           { path: ["lateral", "velKi"], label: "Ki prędkości Vx", min: 0, max: 0.008, step: 0.0001 },
-          { path: ["lateral", "integZone"], label: "Strefa całki |e_Vx| [m/s]", min: 0.1, max: 4, step: 0.01 },
-          { path: ["lateral", "maxTilt"], label: "Max θ_cmd [rad]", min: 0.1, max: 0.8, step: 0.01 },
+          { path: ["lateral", "integZone"], label: "Strefa całki |e_Vx| [m/s]", min: 0.1, max: 6, step: 0.01 },
+          { path: ["lateral", "maxTilt"], label: "Max θ_cmd [rad]", min: 0.1, max: 1.2, step: 0.01 },
         ],
       },
       {
@@ -1594,6 +1807,8 @@ function send(type) {
 // applyParams: set_params + resetSim (IC i wiatr wchodzą od razu).
 // Wysyła cały uiState.params — Konfiguracja i Wiatr dzielą jeden stan sesji.
 function applyParams() {
+  clearExplosion();
+  wasCrashed = false;
   chartStore.clear();
   drawCharts();
   sendMsg({
@@ -1617,6 +1832,8 @@ btnWindDefaults.onclick = () => {
 btnDefaults.onclick = () => {
   uiState.params = cloneParams(DEFAULT_PARAMS);
   syncParamInputs();
+  clearExplosion();
+  wasCrashed = false;
   chartStore.clear();
   drawCharts();
   sendMsg({ type: "reset_params", resetSim: true });
@@ -1625,6 +1842,8 @@ btnDefaults.onclick = () => {
 document.getElementById("btn-start").onclick = () => send("start");
 document.getElementById("btn-pause").onclick = () => send("pause");
 document.getElementById("btn-reset").onclick = () => {
+  clearExplosion();
+  wasCrashed = false;
   chartStore.clear();
   drawCharts();
   send("reset");

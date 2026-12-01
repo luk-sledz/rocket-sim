@@ -224,6 +224,7 @@ func (r *Rocket) Step(dt float64) {
 	thrust := th * r.MaxThrust
 	if r.Fuel <= 0 {
 		thrust = 0
+		r.Throttle = 0 // telemetria/UI: bez paliwa nie ma „zadania” ciągu
 	}
 
 	// 1a) GimbalAngle dogania GimbalCmd z limitem rate
@@ -259,8 +260,9 @@ func (r *Rocket) Step(dt float64) {
 	// zużycie paliwa: ṁ = F / (Isp * g0)
 	if thrust > 0 {
 		r.Fuel -= thrust / (r.Isp * G) * dt
-		if r.Fuel < 0 {
+		if r.Fuel <= 0 {
 			r.Fuel = 0
+			r.Throttle = 0
 		}
 	}
 

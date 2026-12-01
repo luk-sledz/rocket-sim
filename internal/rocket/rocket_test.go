@@ -206,3 +206,69 @@ func TestAeroWindPushesSideways(t *testing.T) {
 		t.Fatalf("wiatr +X powinien pchać w +X, AeroForce.X=%v", f.X)
 	}
 }
+
+// TestStepNoFuelZerosThrottle: bez paliwa Step zeruje Throttle (UI nie pokazuje płomienia).
+func TestStepNoFuelZerosThrottle(t *testing.T) {
+	r := NewStarship(vec.Vec2{Y: 100}, vec.Vec2{})
+	r.Fuel = 0
+	r.Throttle = 1
+	r.Step(0.01)
+	if r.Throttle != 0 {
+		t.Fatalf("Fuel=0 → Throttle powinno być 0, jest %v", r.Throttle)
+	}
+}
+
+// TestHullHitsTowerMiss: pionowy kadłub w oknie chwytu nie przecina AABB wieży.
+func TestHullHitsTowerMiss(t *testing.T) {
+	if HullHitsTower(0, TowerHeight, 0) {
+		t.Fatal("X=0, Y=TowerHeight, θ=0 → brak kolizji z wieżą")
+	}
+	if HullHitsTower(-40, 80, 0) {
+		t.Fatal("po lewej stronie wieży → brak kolizji")
+	}
+}
+
+// TestHullHitsTowerHit: kadłub nachylony / blisko ściany przecina AABB.
+func TestHullHitsTowerHit(t *testing.T) {
+	// COM tuż przed ścianą, pion — promień 4.5 wchodzi w X≥18.
+	if !HullHitsTower(TowerFaceX-2, 80, 0) {
+		t.Fatal("COM przy ścianie wieży → kolizja")
+	}
+	// Belly flop w stronę wieży: długi kadłub sięga AABB.
+	if !HullHitsTower(0, 80, -math.Pi/2) {
+		t.Fatal("poziomy kadłub od X=0 w +X → kolizja z wieżą")
+	}
+}
+
+// TestHullMaxXEnvelope: przy θ=0 envelope = X + HullRadius.
+func TestHullMaxXEnvelope(t *testing.T) {
+	got := HullMaxX(0, 80, 0)
+	want := HullRadius
+	if math.Abs(got-want) > 1e-9 {
+		t.Fatalf("θ=0: HullMaxX=%v, oczekiwane %v", got, want)
+	}
+}
+
+// TestHullHitsGroundMiss: kadłub wysoko nad ziemią / poza podestem.
+func TestHullHitsGroundMiss(t *testing.T) {
+	if HullHitsGround(0, TowerHeight, 0) {
+		t.Fatal("w oknie chwytu → brak kolizji z terenem")
+	}
+	// Nad podestem (aft wyraźnie powyżej MountMaxY + HullRadius).
+	if HullHitsGround(0, 80, 0) {
+		t.Fatal("COM Y=80 pionowo → brak kontaktu z ziemią/podestem")
+	}
+}
+
+// TestHullHitsGroundHit: kontakt z ziemią (Y≤0) i podestem.
+func TestHullHitsGroundHit(t *testing.T) {
+	// Pion: dół kapsuły = Y + HullAft − HullRadius na Y=0.
+	yGnd := -HullAft + HullRadius // 39.5
+	if !HullHitsGround(0, yGnd, 0) {
+		t.Fatal("dół na Y=0 → kolizja z ziemią")
+	}
+	// Aft na wysokości pierścienia podestu.
+	if !HullHitsGround(0, MountMinY-HullAft, 0) {
+		t.Fatal("aft w AABB podestu → kolizja")
+	}
+}

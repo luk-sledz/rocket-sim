@@ -46,6 +46,14 @@ func main() {
 			fmt.Println("CRASH (Y=0)")
 			return
 		}
+		if r.HitsTower() {
+			fmt.Printf("CRASH (tower)  X=%.2f  Y=%.2f  angle=%.2f\n", r.Pos.X, r.Pos.Y, r.Angle)
+			return
+		}
+		if r.HitsGround() {
+			fmt.Printf("CRASH (ground)  X=%.2f  Y=%.2f  angle=%.2f\n", r.Pos.X, r.Pos.Y, r.Angle)
+			return
+		}
 	}
 	fmt.Printf("TIMEOUT  X=%.1f  Y=%.1f  Vx=%.2f  Vy=%.2f  angle=%.2f\n", r.Pos.X, r.Pos.Y, r.Vel.X, r.Vel.Y, r.Angle)
 }

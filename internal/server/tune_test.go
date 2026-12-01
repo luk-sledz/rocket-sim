@@ -17,6 +17,7 @@ import (
 	"sync"
 	"testing"
 
+	"rocket-sim/internal/rocket"
 	"rocket-sim/internal/wind"
 )
 
@@ -104,7 +105,7 @@ func simulate(cfg SessionConfig, sc scenario) result {
 	res := result{hullX: math.Inf(-1), minY: math.Inf(1)}
 	for s.t < tuneMaxT && !s.caught && !s.crashed {
 		s.Tick(tuneDt)
-		res.hullX = math.Max(res.hullX, hullMaxX(s.r.Pos.X, s.r.Pos.Y, s.r.Angle))
+		res.hullX = math.Max(res.hullX, rocket.HullMaxX(s.r.Pos.X, s.r.Pos.Y, s.r.Angle))
 		res.minY = math.Min(res.minY, s.r.Pos.Y)
 		if s.catching {
 			res.catchTilt = math.Max(res.catchTilt, math.Abs(s.r.Angle))
@@ -152,14 +153,14 @@ type param struct {
 var params = []param{
 	{"alt.a", 1, 12, true, func(c *SessionConfig) *float64 { return &c.Altitude.BrakeAccel }},
 	{"alt.tau", 0.3, 3, true, func(c *SessionConfig) *float64 { return &c.Altitude.Tau }},
-	{"alt.kv", 0.5, 6, true, func(c *SessionConfig) *float64 { return &c.Altitude.VelKp }},
+	{"alt.kv", 0.5, 10, true, func(c *SessionConfig) *float64 { return &c.Altitude.VelKp }},
 	{"lat.posKp", 0.02, 0.5, true, func(c *SessionConfig) *float64 { return &c.Lateral.PosKp }},
-	{"lat.maxVx", 10, 100, false, func(c *SessionConfig) *float64 { return &c.Lateral.MaxLateralSpeed }},
-	{"lat.brake", 0.3, 5, true, func(c *SessionConfig) *float64 { return &c.Lateral.BrakeAccel }},
+	{"lat.maxVx", 10, 150, false, func(c *SessionConfig) *float64 { return &c.Lateral.MaxLateralSpeed }},
+	{"lat.brake", 0.3, 10, true, func(c *SessionConfig) *float64 { return &c.Lateral.BrakeAccel }},
 	{"lat.velKp", 0.005, 0.08, true, func(c *SessionConfig) *float64 { return &c.Lateral.VelKp }},
 	{"lat.velKi", 0.0005, 0.008, true, func(c *SessionConfig) *float64 { return &c.Lateral.VelKi }},
-	{"lat.izone", 0.2, 4, true, func(c *SessionConfig) *float64 { return &c.Lateral.IntegZone }},
-	{"lat.maxTilt", 0.1, 0.8, false, func(c *SessionConfig) *float64 { return &c.Lateral.MaxTilt }},
+	{"lat.izone", 0.2, 6, true, func(c *SessionConfig) *float64 { return &c.Lateral.IntegZone }},
+	{"lat.maxTilt", 0.1, 1.2, false, func(c *SessionConfig) *float64 { return &c.Lateral.MaxTilt }},
 	{"att.kp", 0.5, 7, true, func(c *SessionConfig) *float64 { return &c.Attitude.Kp }},
 	{"att.kd", 0.5, 6, true, func(c *SessionConfig) *float64 { return &c.Attitude.Kd }},
 	{"flip.dur", 1.5, 5, false, func(c *SessionConfig) *float64 { return &c.Flip.Duration }},

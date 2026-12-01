@@ -148,15 +148,15 @@ func sanitizeSessionConfig(cfg SessionConfig) (SessionConfig, error) {
 	// Zakresy muszą odpowiadać suwakom w web/app.js.
 	fix(&s.Altitude.BrakeAccel, d.Altitude.BrakeAccel, 1, 12)
 	fix(&s.Altitude.Tau, d.Altitude.Tau, 0.3, 3)
-	fix(&s.Altitude.VelKp, d.Altitude.VelKp, 0.5, 6)
+	fix(&s.Altitude.VelKp, d.Altitude.VelKp, 0.5, 10)
 
 	fix(&s.Lateral.PosKp, d.Lateral.PosKp, 0, 0.5)
-	fix(&s.Lateral.MaxLateralSpeed, d.Lateral.MaxLateralSpeed, 10, 100)
-	fix(&s.Lateral.BrakeAccel, d.Lateral.BrakeAccel, 0, 5)
+	fix(&s.Lateral.MaxLateralSpeed, d.Lateral.MaxLateralSpeed, 10, 150)
+	fix(&s.Lateral.BrakeAccel, d.Lateral.BrakeAccel, 0, 10)
 	fix(&s.Lateral.VelKp, d.Lateral.VelKp, 0, 0.08)
 	fix(&s.Lateral.VelKi, d.Lateral.VelKi, 0, 0.008)
-	fix(&s.Lateral.IntegZone, d.Lateral.IntegZone, 0.1, 4)
-	fix(&s.Lateral.MaxTilt, d.Lateral.MaxTilt, 0.1, 0.8)
+	fix(&s.Lateral.IntegZone, d.Lateral.IntegZone, 0.1, 6)
+	fix(&s.Lateral.MaxTilt, d.Lateral.MaxTilt, 0.1, 1.2)
 
 	fix(&s.Attitude.Kp, d.Attitude.Kp, 0, 7)
 	fix(&s.Attitude.Kd, d.Attitude.Kd, 0, 6)
@@ -325,7 +325,7 @@ func (s *Session) Tick(dt float64) {
 	r.Step(dt)
 	s.t += dt
 
-	if !r.Alive() {
+	if !r.Alive() || r.HitsTower() || r.HitsGround() {
 		s.crashed = true
 		s.running = false
 		s.catching = false
