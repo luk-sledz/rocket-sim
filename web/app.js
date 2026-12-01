@@ -625,7 +625,6 @@ const uiState = {
     vertical: true,
     lateral: false,
     attitude: true,
-    throttle: true,
     aero: false,
     traj: true,
     // zoom[id]: >1 przybliża, 1 = Auto (dopasuj do danych)
@@ -679,12 +678,11 @@ function updateHud(s) {
     liveBar.appendChild(empty);
   }
 
-  if (s.catching && !s.caught) {
-    statusEl.textContent = "CHWYT W TOKU";
-  } else if (s.caught) {
-    statusEl.textContent = "CATCH SUCCESS";
+  // Napis tylko po rozstrzygnięciu: sukces albo nieudane łapanie (bez „w toku”).
+  if (s.caught) {
+    statusEl.textContent = "łapanie udane";
   } else if (s.crashed) {
-    statusEl.textContent = "IMPACT";
+    statusEl.textContent = "nieudane łapanie";
   } else {
     statusEl.textContent = "";
   }
@@ -750,13 +748,6 @@ const CHART_PRESETS = [
     series: [
       { key: "angle", label: "Pochylenie θ [°]" },
       { key: "gimbal", label: "Gimbal δg [°]" },
-    ],
-  },
-  {
-    id: "throttle",
-    title: "Przepustnica",
-    series: [
-      { key: "throttle", label: "Przepustnica [-]" },
     ],
   },
   {
@@ -1196,6 +1187,8 @@ function drawTimeSeries(canvas, samples, series, zoom = 1) {
   }
 
   // Podziałka Y: lewa (seria 0) i opcjonalnie prawa (seria 1)
+  const plotTop = pad.t;
+  const plotBot = h - pad.b;
   const axisSpecs = [
     { idx: 0, side: "left" },
     ...(series.length > 1 ? [{ idx: 1, side: "right" }] : []),
@@ -1209,7 +1202,9 @@ function drawTimeSeries(canvas, samples, series, zoom = 1) {
     ctx.textBaseline = "middle";
     ctx.textAlign = ax.side === "left" ? "right" : "left";
     for (const yv of ticks) {
-      const y = mapRange(yv, yMin, yMax, h - pad.b, pad.t);
+      const y = mapRange(yv, yMin, yMax, plotBot, plotTop);
+      // Po zoomie pomijamy podziałkę poza ramką wykresu.
+      if (y < plotTop - 0.5 || y > plotBot + 0.5) continue;
       ctx.globalAlpha = 0.15;
       ctx.beginPath();
       ctx.moveTo(pad.l, y);
@@ -1230,7 +1225,11 @@ function drawTimeSeries(canvas, samples, series, zoom = 1) {
     }
   }
 
-  // Serie
+  // Serie przycięte do ramki — przy zoomie nie wychodzą na etykiety osi.
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(pad.l, pad.t, w - pad.l - pad.r, h - pad.t - pad.b);
+  ctx.clip();
   series.forEach((ser, i) => {
     const [yMin, yMax] = ranges[i];
     ctx.strokeStyle = CHART_COLORS[i % CHART_COLORS.length];
@@ -1241,7 +1240,7 @@ function drawTimeSeries(canvas, samples, series, zoom = 1) {
     let started = false;
     for (const s of samples) {
       const x = mapRange(s.t, t0, t1, pad.l, w - pad.r);
-      const y = mapRange(s[ser.key], yMin, yMax, h - pad.b, pad.t);
+      const y = mapRange(s[ser.key], yMin, yMax, plotBot, plotTop);
       if (!started) {
         ctx.moveTo(x, y);
         started = true;
@@ -1249,6 +1248,7 @@ function drawTimeSeries(canvas, samples, series, zoom = 1) {
     }
     ctx.stroke();
   });
+  ctx.restore();
 }
 
 // drawXY rysuje przebieg Y(X) z podziałką.
@@ -1303,65 +1303,80 @@ function drawXY(canvas, samples, xy, opts = {}) {
   ctx.lineWidth = Math.max(1, dpr);
   ctx.strokeRect(pad.l, pad.t, w - pad.l - pad.r, h - pad.t - pad.b);
 
+  const plotL = pad.l;
+  const plotR = w - pad.r;
+  const plotTop = pad.t;
+  const plotBot = h - pad.b;
+
   ctx.font = `${fs}px sans-serif`;
   // oś X
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
   for (const xv of niceTicks(xMin, xMax, 4)) {
-    const x = mapRange(xv, xMin, xMax, pad.l, w - pad.r);
+    const x = mapRange(xv, xMin, xMax, plotL, plotR);
+    if (x < plotL - 0.5 || x > plotR + 0.5) continue;
     ctx.strokeStyle = "rgba(255,255,255,0.1)";
     ctx.beginPath();
-    ctx.moveTo(x, pad.t);
-    ctx.lineTo(x, h - pad.b);
+    ctx.moveTo(x, plotTop);
+    ctx.lineTo(x, plotBot);
     ctx.stroke();
     ctx.fillStyle = "rgba(255,255,255,0.65)";
-    ctx.fillText(formatTick(xv), x, h - pad.b + 6 * dpr);
+    ctx.fillText(formatTick(xv), x, plotBot + 6 * dpr);
   }
   // oś Y
   ctx.textAlign = "right";
   ctx.textBaseline = "middle";
   for (const yv of niceTicks(yMin, yMax, 4)) {
-    const y = mapRange(yv, yMin, yMax, h - pad.b, pad.t);
+    const y = mapRange(yv, yMin, yMax, plotBot, plotTop);
+    if (y < plotTop - 0.5 || y > plotBot + 0.5) continue;
     ctx.strokeStyle = "rgba(255,255,255,0.1)";
     ctx.beginPath();
-    ctx.moveTo(pad.l, y);
-    ctx.lineTo(w - pad.r, y);
+    ctx.moveTo(plotL, y);
+    ctx.lineTo(plotR, y);
     ctx.stroke();
     ctx.fillStyle = "rgba(255,255,255,0.65)";
-    ctx.fillText(formatTick(yv), pad.l - 6 * dpr, y);
+    ctx.fillText(formatTick(yv), plotL - 6 * dpr, y);
   }
 
   if (xMin < 0 && xMax > 0) {
-    const zx = mapRange(0, xMin, xMax, pad.l, w - pad.r);
-    ctx.strokeStyle = "rgba(255,255,255,0.4)";
-    ctx.setLineDash([4 * dpr, 4 * dpr]);
-    ctx.beginPath();
-    ctx.moveTo(zx, pad.t);
-    ctx.lineTo(zx, h - pad.b);
-    ctx.stroke();
-    ctx.setLineDash([]);
+    const zx = mapRange(0, xMin, xMax, plotL, plotR);
+    if (zx >= plotL && zx <= plotR) {
+      ctx.strokeStyle = "rgba(255,255,255,0.4)";
+      ctx.setLineDash([4 * dpr, 4 * dpr]);
+      ctx.beginPath();
+      ctx.moveTo(zx, plotTop);
+      ctx.lineTo(zx, plotBot);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
   }
 
+  // Przebieg + znacznik przycięte do ramki (zoom nie wychodzi poza obszar).
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(plotL, plotTop, plotR - plotL, plotBot - plotTop);
+  ctx.clip();
   ctx.strokeStyle = CHART_COLORS[0];
   ctx.lineWidth = Math.max(2, 2.2 * dpr);
   ctx.lineJoin = "round";
   ctx.beginPath();
   let started = false;
   for (const s of samples) {
-    const x = mapRange(s[xy.x], xMin, xMax, pad.l, w - pad.r);
-    const y = mapRange(s[xy.y], yMin, yMax, h - pad.b, pad.t);
+    const x = mapRange(s[xy.x], xMin, xMax, plotL, plotR);
+    const y = mapRange(s[xy.y], yMin, yMax, plotBot, plotTop);
     if (!started) { ctx.moveTo(x, y); started = true; }
     else ctx.lineTo(x, y);
   }
   ctx.stroke();
 
   const last = samples[samples.length - 1];
-  const lx = mapRange(last[xy.x], xMin, xMax, pad.l, w - pad.r);
-  const ly = mapRange(last[xy.y], yMin, yMax, h - pad.b, pad.t);
+  const lx = mapRange(last[xy.x], xMin, xMax, plotL, plotR);
+  const ly = mapRange(last[xy.y], yMin, yMax, plotBot, plotTop);
   ctx.fillStyle = "#fff";
   ctx.beginPath();
   ctx.arc(lx, ly, Math.max(3, 3.5 * dpr), 0, Math.PI * 2);
   ctx.fill();
+  ctx.restore();
 }
 
 // drawCharts odświeża włączone wykresy w prawym panelu (presety + custom).
@@ -1555,8 +1570,8 @@ const PARAM_SECTIONS = [
         ],
       },
       {
-        // Attitude: błąd θ → żądane ε → δg = asin(ε·I/(T·L)) (TVC).
-        group: "Pochylenie / TVC (PD)",
+        // Attitude: błąd θ → żądane ε → δg = asin(ε·I/(T·L)).
+        group: "Regulator pochylenia",
         fields: [
           { path: ["attitude", "kp"], label: "Kp pochylenia θ [1/s²]", min: 0, max: 7, step: 0.01 },
           { path: ["attitude", "kd"], label: "Kd pochylenia θ [1/s]", min: 0, max: 6, step: 0.01 },

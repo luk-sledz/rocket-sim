@@ -444,8 +444,10 @@
       position: fixed;
       top: 40%;
       width: 100%;
+      padding: 0 1rem;
+      box-sizing: border-box;
       text-align: center;
-      font: bold 64px sans-serif;
+      font: bold clamp(28px, 5vw, 52px) sans-serif;
       color: #fff;
       text-shadow: 0 0 8px #000;
       pointer-events: none;
@@ -500,7 +502,7 @@
     <button id="btn-pause">Pauza</button>
     <button id="btn-reset">Reset</button>
   </div>
-  <script type="module" src="app.js?v=34"></script>
+  <script type="module" src="app.js?v=36"></script>
 </body>
 
 </html>
