@@ -100,8 +100,9 @@ type Session struct {
 	cfg     SessionConfig
 	t       float64
 	running bool
-	// catching: w oknie chwytu (ramiona się zamykają); fizyka i regulatory dalej działają.
-	// hold = czas ciągle w oknie; po CatchHoldTime → caught i stop.
+	// catching: w oknie Approach (ramiona się zamykają); fizyka i regulatory dalej działają.
+	// hold = czas ciągle w Approach; catchProgress = hold/ArmCloseTime;
+	// caught gdy progress≥1 i InLock.
 	catching bool
 	hold     float64
 	caught   bool
@@ -268,11 +269,30 @@ func (s *Session) Reset() {
 	s.resetUnlocked()
 }
 
+// catchProgressUnlocked zwraca postęp zamykania ramion w [0, 1].
+// Wywołujący musi trzymać s.mu.
+func (s *Session) catchProgressUnlocked() float64 {
+	if s.caught {
+		return 1
+	}
+	if rocket.ArmCloseTime <= 0 {
+		return 0
+	}
+	p := s.hold / rocket.ArmCloseTime
+	if p > 1 {
+		return 1
+	}
+	if p < 0 {
+		return 0
+	}
+	return p
+}
+
 // State zwraca kopię stanu do wysłania do przeglądarki.
 func (s *Session) State() StateMsg {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return Snapshot(s.r, s.t, s.phase, s.catching, s.caught, s.crashed)
+	return Snapshot(s.r, s.t, s.phase, s.catching, s.caught, s.crashed, s.catchProgressUnlocked())
 }
 
 // Config zwraca aktualną konfigurację sesji.
@@ -333,11 +353,11 @@ func (s *Session) Tick(dt float64) {
 		return
 	}
 
-	// 3 s ciągle w oknie → caught (stop). Wypadnięcie z okna zeruje licznik.
-	if r.Caught(rocket.DefaultCatchTolX, rocket.DefaultCatchTolY, rocket.DefaultCatchMaxSpeed) {
+	// Approach → zamykanie ramion; caught gdy domknięte i InLock. Abort poza Approach.
+	if r.InApproach() {
 		s.catching = true
 		s.hold += dt
-		if s.hold >= rocket.CatchHoldTime {
+		if s.hold >= rocket.ArmCloseTime && r.InLock() {
 			s.caught = true
 			s.running = false
 		}

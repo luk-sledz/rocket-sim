@@ -30,12 +30,15 @@ func TestStepThrustUp(t *testing.T) {
 	}
 }
 
-// TestCaught testuje czy rakieta jest w oknie chwytu ramion wieży
+// TestCaught testuje ciasne okno blokady (lock).
 func TestCaught(t *testing.T) {
 	// OK: przy ramionach, prawie stoi
 	r := NewStarship(vec.Vec2{Y: TowerHeight}, vec.Vec2{})
 	if !r.Caught(2, 2, 1) {
 		t.Fatal("Y=TowerHeight, Vel=0 → powinno być Caught")
+	}
+	if !r.InLock() {
+		t.Fatal("domyślny lock przy Y=TowerHeight, Vel=0")
 	}
 	// za nisko
 	r.Pos.Y = 50
@@ -48,6 +51,26 @@ func TestCaught(t *testing.T) {
 	r.Vel = vec.Vec2{Y: -5} // |−5| > maxSpeed=1
 	if r.Caught(2, 2, 1) {
 		t.Fatal("za szybki przelot → nie powinno być Caught")
+	}
+}
+
+// TestInApproach: duże okno podejścia vs poza nim / za szybko.
+func TestInApproach(t *testing.T) {
+	r := NewStarship(vec.Vec2{X: 0, Y: TowerHeight + 20}, vec.Vec2{Y: -3})
+	if !r.InApproach() {
+		t.Fatal("Y=TowerHeight+20, wolno → InApproach")
+	}
+	if r.InLock() {
+		t.Fatal("Y=TowerHeight+20 → nie InLock")
+	}
+	r.Pos.Y = ApproachYMax + 1
+	if r.InApproach() {
+		t.Fatal("powyżej ApproachYMax → brak Approach")
+	}
+	r.Pos.Y = TowerHeight + 20
+	r.Vel.Y = -(ApproachMaxVy + 1)
+	if r.InApproach() {
+		t.Fatal("za duża |Vy| → brak Approach")
 	}
 }
 

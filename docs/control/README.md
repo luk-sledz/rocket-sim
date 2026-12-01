@@ -12,6 +12,14 @@ Fazą lotu zarządza `Session.Tick` (`internal/server/session.go`); bieżąca fa
 
 Lot zaczyna się w fazie `freefall`, gdy \(\lvert\theta_0\rvert > 0.6\) rad; w przeciwnym razie od razu w `catch`. Przy przejściu do `catch` całka regulatora bocznego jest zerowana, a limit gimbala wraca do wartości nominalnej.
 
+### Soft catch (Approach → Lock)
+
+W `Session.Tick` chwyt nie jest już „3 s hoveru w jednym oknie”:
+
+1. **Approach** (`InApproach`) — duże okno wokół wysokości ramion; `catching=true`, rośnie `hold` / `catchProgress` (0…1 w `ArmCloseTime` ≈ 2.5 s). UI zamyka ramiona według `catchProgress`.
+2. **Lock** (`InLock` / `Caught`) — ciasne okno pozycji i prędkości; sam nie zamyka ramion.
+3. **`caught`** — `catchProgress ≥ 1` **oraz** `InLock`. Wypadnięcie z Approach zeruje postęp (abort, ramiona się otwierają). Za szybko w okolicy lock ≠ crash (crash tylko przy kolizji).
+
 ## Struktura w fazie `catch`
 
 ```

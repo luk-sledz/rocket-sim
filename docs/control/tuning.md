@@ -28,7 +28,7 @@ go test -tags tune -run TestTuneSearch ./internal/server -v  # przeszukiwanie (~
 
 ## Wyniki dla wartości domyślnych
 
-Domyślny scenariusz belly flopu (15 t paliwa) kończy się chwytem po ok. 21 s. Zapłon następuje po 4.7 s, flip trwa ok. 3.4 s, a wysokość ramion jest osiągana po ok. 17 s; pozostały czas to 3 s utrzymania w oknie chwytu. Zużycie paliwa wynosi ok. 11 t. Wszystkie 26 scenariuszy kończy się chwytem, scenariusze startu pionowego po ok. 15–31 s.
+Domyślny scenariusz belly flopu (15 t paliwa) kończy się chwytem po ok. 21 s. Zapłon następuje po 4.7 s, flip trwa ok. 3.4 s, a wysokość ramion jest osiągana po ok. 17 s; domknięcie ramion to ok. 2.5 s w oknie Approach (nie osobny 3 s hover w Lock). Zużycie paliwa wynosi ok. 11 t. Wszystkie 26 scenariuszy kończy się chwytem, scenariusze startu pionowego po ok. 15–31 s.
 
 ## Znane ograniczenia
 

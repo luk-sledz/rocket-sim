@@ -60,7 +60,7 @@ const PIVOT_X = CAR_FRONT - 0.7; // oś zawiasu ramienia (słupek przylega do w�
 const ARM_LEN = 24;       // od zawiasu (X = 14) do 10 m za osią rakiety
 const ARM_Z = 6.5;        // zamknięte: odbojnik ~4.8 m od osi, promień kadłuba 4.6
 const ARM_OPEN = THREE.MathUtils.degToRad(70);
-const ARM_CLOSE_TIME = 3; // s
+// Czas zamykania ramion steruje serwer (rocket.ArmCloseTime → catchProgress).
 
 const towerMat = new THREE.MeshStandardMaterial({ color: 0x4a5a63, metalness: 0.4, roughness: 0.6 });
 const armMat = new THREE.MeshStandardMaterial({ color: 0x2b3135, metalness: 0.6, roughness: 0.45 });
@@ -220,19 +220,21 @@ const armB = makeArm(+1);
 armB.position.set(PIVOT_X, ARM_Y, -ARM_Z);
 scene.add(armA, armB);
 
-// armK: 0 = otwarte, 1 = zamknięte. Zamyka się przez ARM_CLOSE_TIME po złapaniu.
+// armK: 0 = otwarte, 1 = zamknięte. Cel z telemetrii catchProgress (serwer).
 let armK = 0;
-function updateArms(dt, caught) {
+function updateArms(dt, target) {
   const prevK = armK;
-  armK += caught ? dt / ARM_CLOSE_TIME : -dt / 1.5;
-  armK = THREE.MathUtils.clamp(armK, 0, 1);
+  const goal = THREE.MathUtils.clamp(target, 0, 1);
+  // Domknięcie dogania serwer; otwarcie (abort) łagodnie ~1.5 s.
+  if (goal >= armK) armK = goal;
+  else armK = Math.max(goal, armK - dt / 1.5);
   if (armK !== prevK) needsRender = true;
   const e = armK * armK * (3 - 2 * armK); // smoothstep: łagodny start i stop
   const a = ARM_OPEN * (1 - e);
   armA.rotation.y = a;
   armB.rotation.y = -a;
 }
-updateArms(0, false);
+updateArms(0, 0);
 
 // ---------- rakieta: kadłub, dziób, płomień ----------
 const rocket = new THREE.Group();
@@ -599,11 +601,11 @@ const LIVE_FIELDS = [
   { key: "vx", label: "Prędkość Vx", width: 17, fmt: (s) => `Vx =${fmtNum(s.vx, 1, 7)} m/s` },
   { key: "vy", label: "Prędkość Vy", width: 17, fmt: (s) => `Vy =${fmtNum(s.vy, 1, 7)} m/s` },
   { key: "speed", label: "Prędkość |V|", width: 18, fmt: (s) => `|V| =${fmtNum(s.speed, 1, 7)} m/s` },
-  { key: "angle", label: "Pochylenie θ", width: 15, fmt: (s) => `θ =${fmtNum(s.angle * RAD2DEG, 1, 6)} °` },
+  { key: "angle", label: "Pochylenie θ", width: 12, fmt: (s) => `θ =${fmtNum(s.angle * RAD2DEG, 1, 6)} °` },
   { key: "angularVel", label: "Prędkość kątowa ω", width: 17, fmt: (s) => `ω =${fmtNum(s.angularVel * RAD2DEG, 1, 6)} °/s` },
-  { key: "gimbal", label: "Gimbal δg", width: 16, fmt: (s) => `δg =${fmtNum(s.gimbal * RAD2DEG, 1, 5)} °` },
+  { key: "gimbal", label: "Gimbal δg", width: 12, fmt: (s) => `δg =${fmtNum(s.gimbal * RAD2DEG, 1, 5)} °` },
   { key: "throttle", label: "Przepustnica", width: 14, fmt: (s) => `thr =${fmtNum(s.throttle * 100, 0, 4)} %` },
-  { key: "fuel", label: "Paliwo", width: 16, fmt: (s) => `Masa paliwa =${fmtNum(s.fuel, 0, 6)} kg` },
+  { key: "fuel", label: "Paliwo", width: 22, fmt: (s) => `Masa paliwa =${fmtNum(s.fuel, 0, 6)} kg` },
   { key: "fd", label: "Opór Fd", width: 14, fmt: (s) => `Fd =${fmtNum(s.fd, 0, 7)} N` },
   { key: "fl", label: "Nośna Fl", width: 14, fmt: (s) => `Fl =${fmtNum(s.fl, 0, 7)} N` },
   { key: "cd", label: "Wsp. oporu Cd", width: 11, fmt: (s) => `Cd =${fmtNum(s.cd, 2, 6)}` },
@@ -1479,7 +1481,10 @@ function animate() {
   }
   updateExplosion(dt);
   if (boomActive) needsRender = true;
-  updateArms(dt, !!(latest?.catching || latest?.caught));
+  {
+    const armTarget = latest?.caught ? 1 : (Number(latest?.catchProgress) || 0);
+    updateArms(dt, armTarget);
+  }
 
   controls.update();
   if (chartsDirty && now - lastChartDraw >= CHART_INTERVAL_MS) {

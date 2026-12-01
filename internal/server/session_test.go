@@ -85,6 +85,63 @@ func TestSetConfigAffectsThrottle(t *testing.T) {
 	}
 }
 
+// TestSessionCatchNeedsProgressAndLock: Approach bez lock nie daje caught;
+// wyjście z Approach zeruje progress; lock + ArmCloseTime → caught.
+func TestSessionCatchNeedsProgressAndLock(t *testing.T) {
+	s := NewSession()
+	dt := 0.005
+
+	// Approach powyżej lock: domknięcie (hold≈ArmCloseTime) bez InLock → brak caught.
+	s.mu.Lock()
+	s.r = rocket.NewStarship(vec.Vec2{X: 0, Y: rocket.TowerHeight + 20}, vec.Vec2{})
+	s.r.Fuel = 0 // bez ciągu — jeden Tick nie wyciągnie z Approach
+	s.running = true
+	s.caught = false
+	s.crashed = false
+	s.catching = true
+	s.hold = rocket.ArmCloseTime - dt
+	s.phase = PhaseCatch
+	s.mu.Unlock()
+	s.Tick(dt)
+	st := s.State()
+	if st.Caught {
+		t.Fatal("Approach bez lock nie powinno dać caught")
+	}
+	if !st.Catching || st.CatchProgress < 0.99 {
+		t.Fatalf("oczekiwane catching i progress≈1; catching=%v p=%v", st.Catching, st.CatchProgress)
+	}
+
+	// Abort: poza Approach.
+	s.mu.Lock()
+	s.r.Pos.Y = rocket.ApproachYMax + 10
+	s.r.Vel = vec.Vec2{}
+	s.mu.Unlock()
+	s.Tick(dt)
+	st = s.State()
+	if st.Catching || st.CatchProgress != 0 {
+		t.Fatalf("po abort: catching=%v progress=%v", st.Catching, st.CatchProgress)
+	}
+
+	// Lock od startu: po ArmCloseTime → caught.
+	s.mu.Lock()
+	s.r = rocket.NewStarship(vec.Vec2{X: 0, Y: rocket.TowerHeight}, vec.Vec2{})
+	s.running = true
+	s.caught = false
+	s.crashed = false
+	s.catching = false
+	s.hold = 0
+	s.phase = PhaseCatch
+	s.mu.Unlock()
+	steps := int(rocket.ArmCloseTime/dt) + 10
+	for i := 0; i < steps; i++ {
+		s.Tick(dt)
+	}
+	st = s.State()
+	if !st.Caught || st.CatchProgress != 1 {
+		t.Fatalf("lock + domknięcie → caught; caught=%v p=%v t=%.2f", st.Caught, st.CatchProgress, st.T)
+	}
+}
+
 // TestSessionCrashesOnGroundHit: kontakt kapsuły z ziemią → crashed (COM jeszcze wysoko).
 func TestSessionCrashesOnGroundHit(t *testing.T) {
 	s := NewSession()
@@ -165,7 +222,7 @@ func TestStartAfterCaught(t *testing.T) {
 func TestSnapshotExtendedFields(t *testing.T) {
 	r := rocket.NewStarship(vec.Vec2{X: -50, Y: 800}, vec.Vec2{X: 10, Y: -80})
 	r.AngularVel = 0.05
-	msg := Snapshot(r, 1.5, PhaseFlip, false, false, false)
+	msg := Snapshot(r, 1.5, PhaseFlip, false, false, false, 0)
 	if msg.Phase != "flip" {
 		t.Fatalf("phase: got %q want flip", msg.Phase)
 	}
@@ -235,7 +292,10 @@ func TestTelemetryMovesDuringCatching(t *testing.T) {
 	s1 := s.State()
 
 	if s1.Caught {
-		t.Fatal("po 0.5 s nie powinno być jeszcze caught (hold=3s)")
+		t.Fatal("po 0.5 s nie powinno być jeszcze caught (ArmCloseTime)")
+	}
+	if s1.CatchProgress <= 0 || s1.CatchProgress >= 1 {
+		t.Fatalf("catchProgress po 0.5 s powinno być w (0,1), jest %v", s1.CatchProgress)
 	}
 	if !s1.Catching {
 		t.Fatal("powinno być catching")

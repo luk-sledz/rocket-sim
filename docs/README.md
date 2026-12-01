@@ -37,7 +37,7 @@ Wartości domyślne są zdefiniowane w Go (`server.DefaultSessionConfig`); `DEFA
 | Limit gimbala / prędkość gimbala | 0.4 rad / 1.5 rad/s |
 | Wysokość ramion wieży | 125 m |
 
-Okno chwytu: \(|X| \le 5\) m, \(|Y - 125| \le 1.5\) m, \(|V_y| \le 1\) m/s, utrzymane przez 3 s.
+Chwyt dwuokienny: **Approach** (\(|X| \le 10\) m, \(Y \in [120, 165]\), luźniejsze prędkości) uruchamia zamykanie ramion (~2.5 s, `catchProgress`); **Lock** (\(|X| \le 5\) m, \(|Y - 125| \le 1.5\) m, \(|V| \le 1\) m/s) + domknięte ramiona → `caught`.
 
 ## Spis treści
 

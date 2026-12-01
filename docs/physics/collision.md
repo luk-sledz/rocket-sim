@@ -50,4 +50,4 @@ AABB trzonu (zgodne z UI: `FACE_X`, `TOWER_W`, `TOWER_HEIGHT`):
 - **`HullMaxX`:** envelope w \(+X\) poniżej szczytu wieży — testy prześwitu / tuner (`hullClearX = 13`), nie warunek crashu.
 - Po `Step` w `Tick`: `!Alive() || HitsTower() || HitsGround()` → `crashed`, `running = false`.
 
-Legalny catch (`|X| \le 5` m przy niemal pionie) nie przecina AABB wieży przy `TowerFaceX = 18`.
+Legalny Lock (`|X| \le 5` m przy niemal pionie) nie przecina AABB wieży przy `TowerFaceX = 18`. Model Approach/Lock: [docs/control/README.md](../control/README.md#soft-catch-approach--lock).

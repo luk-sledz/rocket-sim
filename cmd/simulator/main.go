@@ -16,6 +16,7 @@ func main() {
 	t := 0.0
 	maxT := 120.0   // limit czasu [s]
 	latInteg := 0.0 // całka błędu Vx regulatora bocznego
+	hold := 0.0     // czas ciągle w Approach
 	for t < maxT {
 		r.Throttle = control.AltitudeThrottle(
 			r.Pos.Y, r.Vel.Y, rocket.TowerHeight,
@@ -38,9 +39,14 @@ func main() {
 				t, r.Pos.X, r.Pos.Y, r.Vel.X, r.Vel.Y, r.Throttle, r.Fuel, r.Angle, r.GimbalAngle,
 				aero, fd.X, fd.Y, fl.X, fl.Y, r.DragCoeff(), r.LiftCoeff())
 		}
-		if r.Caught(rocket.DefaultCatchTolX, rocket.DefaultCatchTolY, rocket.DefaultCatchMaxSpeed) {
-			fmt.Printf("CAUGHT @ t=%.1fs  X=%.2f  Y=%.2f  Vx=%.2f  Vy=%.2f  angle=%.2f\n", t, r.Pos.X, r.Pos.Y, r.Vel.X, r.Vel.Y, r.Angle)
-			return
+		if r.InApproach() {
+			hold += dt
+			if hold >= rocket.ArmCloseTime && r.InLock() {
+				fmt.Printf("CAUGHT @ t=%.1fs  X=%.2f  Y=%.2f  Vx=%.2f  Vy=%.2f  angle=%.2f\n", t, r.Pos.X, r.Pos.Y, r.Vel.X, r.Vel.Y, r.Angle)
+				return
+			}
+		} else {
+			hold = 0
 		}
 		if !r.Alive() {
 			fmt.Println("CRASH (Y=0)")

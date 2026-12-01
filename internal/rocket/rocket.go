@@ -27,11 +27,20 @@ const (
 	DefaultDragArea = 63.6 // m² — pole przekroju poprzecznego ≈ π·(4.5 m)²
 
 	// Wieża chwytająca (Mechazilla) — geometria i kryteria przechwytu
-	TowerHeight          = 125.0 // m — wysokość ramion wieży chwytającej (wieża 140 m)
-	DefaultCatchTolX     = 5     // m — tolerancja pozycji w osi X podczas przechwytu
-	DefaultCatchTolY     = 1.5   // m — tolerancja pozycji w osi Y podczas przechwytu
-	DefaultCatchMaxSpeed = 1.0   // m/s — maksymalna dopuszczalna prędkość opadania |Vel.Y|
-	CatchHoldTime        = 3.0   // s — czas ciągłego przebywania w oknie do catch (ramiona się zamykają)
+	TowerHeight = 125.0 // m — wysokość ramion wieży chwytającej (wieża 140 m)
+
+	// Approach: duże okno — start zamykania ramion (jak SpaceX przy podejściu).
+	ApproachTolX  = 10.0             // m — |X|
+	ApproachYMin  = TowerHeight - 5  // m — dolna krawędź podejścia
+	ApproachYMax  = TowerHeight + 40 // m — górna krawędź (schodzenie z góry)
+	ApproachMaxVx = 4.0              // m/s
+	ApproachMaxVy = 8.0              // m/s
+	ArmCloseTime  = 2.5              // s — czas w Approach do pełnego domknięcia
+
+	// Lock: ciasne okno — warunek sukcesu razem z catchProgress≥1.
+	DefaultCatchTolX     = 5   // m — |X| w oknie blokady
+	DefaultCatchTolY     = 1.5 // m — |Y − TowerHeight|
+	DefaultCatchMaxSpeed = 1.0 // m/s — |Vx| i |Vy|
 )
 
 // Rocket to stan rakiety w symulacji 2D (jednostki SI).
@@ -273,7 +282,21 @@ func (r *Rocket) Step(dt float64) {
 	}
 }
 
-// Caught zwraca true, gdy rakieta jest w oknie chwytu ramion wieży.
+// InApproach zwraca true, gdy rakieta jest w dużym oknie podejścia
+// (start zamykania ramion).
+func (r *Rocket) InApproach() bool {
+	if !r.Alive() {
+		return false
+	}
+	nearX := math.Abs(r.Pos.X) <= ApproachTolX
+	inY := r.Pos.Y >= ApproachYMin && r.Pos.Y <= ApproachYMax
+	slowX := math.Abs(r.Vel.X) <= ApproachMaxVx
+	slowY := math.Abs(r.Vel.Y) <= ApproachMaxVy
+	return nearX && inY && slowX && slowY
+}
+
+// Caught zwraca true, gdy rakieta jest w ciasnym oknie blokady (lock).
+// Samo w sobie nie zamyka ramion — sukces wymaga też domknięcia (sesja).
 func (r *Rocket) Caught(tolX, tolY, maxSpeed float64) bool {
 	if !r.Alive() {
 		return false
@@ -283,4 +306,9 @@ func (r *Rocket) Caught(tolX, tolY, maxSpeed float64) bool {
 	slowX := math.Abs(r.Vel.X) <= maxSpeed
 	slowY := math.Abs(r.Vel.Y) <= maxSpeed
 	return nearX && nearY && slowX && slowY
+}
+
+// InLock zwraca true dla domyślnego ciasnego okna blokady.
+func (r *Rocket) InLock() bool {
+	return r.Caught(DefaultCatchTolX, DefaultCatchTolY, DefaultCatchMaxSpeed)
 }
