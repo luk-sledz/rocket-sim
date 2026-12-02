@@ -183,35 +183,18 @@
       flex: 1 1 auto;
     }
 
-    /* Skala: − / Auto / + względem środka zakresu danych. */
-    .chart-scale {
-      display: flex;
-      align-items: center;
-      gap: 3px;
-      flex: 0 0 auto;
-    }
-
-    .chart-scale button {
-      font: 11px sans-serif;
-      padding: 2px 6px;
-      min-width: 1.6em;
-      cursor: pointer;
-      line-height: 1.2;
-    }
-
-    .chart-scale-val {
-      font: 10px ui-monospace, monospace;
-      color: var(--panel-muted);
-      min-width: 2.6em;
-      text-align: right;
-    }
-
     .chart-block canvas {
       display: block;
       width: 100%;
       height: 180px;
       background: rgba(0, 0, 0, 0.3);
       border-radius: 2px;
+      cursor: grab;
+      touch-action: none;
+    }
+
+    .chart-block canvas.is-panning {
+      cursor: grabbing;
     }
 
     .chart-legend {
@@ -232,13 +215,6 @@
       margin-right: 4px;
       vertical-align: -1px;
       background: var(--swatch, #fff);
-    }
-
-    #btn-clear-charts {
-      margin-top: 2px;
-      font: 12px sans-serif;
-      padding: 5px 10px;
-      cursor: pointer;
     }
 
     .chart-custom-builder {
@@ -502,7 +478,7 @@
     <button id="btn-pause">Pauza</button>
     <button id="btn-reset">Reset</button>
   </div>
-  <script type="module" src="app.js?v=37"></script>
+  <script type="module" src="app.js?v=42"></script>
 </body>
 
 </html>

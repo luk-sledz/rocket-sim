@@ -617,13 +617,14 @@ const uiState = {
   // Flagi widoczności presetów wykresów.
   charts: {
     vertical: true,
+    throttle: true,
     lateral: false,
     attitude: true,
     aero: false,
     traj: true,
-    // zoom[id]: >1 przybliża, 1 = Auto (dopasuj do danych)
-    zoom: {},
-    // customs: lista własnych wykresów { id, x, y, zoom }
+    // views[id]: zablokowane okno po zoomie/panoramie; brak = auto
+    views: {},
+    // customs: lista własnych wykresów { id, x, y, view? }
     customs: [],
   },
   params: null, // wypełniane poniżej (DEFAULT_PARAMS)
@@ -724,6 +725,12 @@ const CHART_PRESETS = [
     series: [
       { key: "y", label: "Wysokość Y [m]" },
       { key: "vy", label: "Prędkość Vy [m/s]" },
+    ],
+  },
+  {
+    id: "throttle",
+    title: "Przepustnica",
+    series: [
       { key: "throttle", label: "Przepustnica [-]" },
     ],
   },
@@ -788,73 +795,151 @@ function signalLabel(key) {
   return SIGNAL_OPTIONS.find((o) => o.key === key)?.label ?? key;
 }
 
-const ZOOM_STEP = Math.SQRT2;
-const ZOOM_MIN = 0.25;
-const ZOOM_MAX = 16;
-
-// getPresetZoom zwraca współczynnik skali presetu (1 = Auto).
-function getPresetZoom(id) {
-  return uiState.charts.zoom[id] ?? 1;
+// zoomRange przybliża/oddalą [min,max] wokół pivot (factor>1 = przybliżenie).
+function zoomRange(min, max, pivot, factor) {
+  let a = pivot - (pivot - min) / factor;
+  let b = pivot + (max - pivot) / factor;
+  if (!(b > a)) return [min, max];
+  const minSpan = Math.max(1e-9, 1e-6 * (Math.abs(pivot) + 1));
+  if (b - a < minSpan) {
+    const c = (a + b) / 2;
+    a = c - minSpan / 2;
+    b = c + minSpan / 2;
+  }
+  return [a, b];
 }
 
-// setPresetZoom ustawia skalę presetu i odświeża wykresy.
-function setPresetZoom(id, z) {
-  uiState.charts.zoom[id] = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z));
+function getPresetView(id) {
+  return uiState.charts.views[id] || null;
+}
+
+function setPresetView(id, view) {
+  if (!view) delete uiState.charts.views[id];
+  else uiState.charts.views[id] = view;
   drawCharts();
 }
 
-// applyZoom zwęża/poszerza [lo,hi] wokół środka; zoom>1 = przybliżenie.
-function applyZoom(lo, hi, zoom) {
-  const z = zoom > 0 ? zoom : 1;
-  const c = (lo + hi) / 2;
-  const half = (hi - lo) / 2 / z;
-  return [c - half, c + half];
-}
+// bindChartNav: scroll nad wykresem = zoom w kursor; LPM + przeciągnięcie = pan;
+// podwójne kliknięcie = powrót do auto. Wymaga canvas._nav z ostatniego rysowania.
+function bindChartNav(canvas, getView, setView) {
+  canvas.title = "Scroll: zoom · przeciągnij LPM: przesuwanie · podwójne kliknięcie: auto";
 
-// makeScaleControls buduje pasek − / Auto / +; getZoom/setZoom czytają i zapisują skalę.
-function makeScaleControls(getZoom, setZoom) {
-  const bar = document.createElement("div");
-  bar.className = "chart-scale";
-  const btnMinus = document.createElement("button");
-  btnMinus.type = "button";
-  btnMinus.textContent = "−";
-  btnMinus.title = "Oddal";
-  const btnAuto = document.createElement("button");
-  btnAuto.type = "button";
-  btnAuto.textContent = "Auto";
-  btnAuto.title = "Dopasuj do danych";
-  const btnPlus = document.createElement("button");
-  btnPlus.type = "button";
-  btnPlus.textContent = "+";
-  btnPlus.title = "Przybliż";
-  const label = document.createElement("span");
-  label.className = "chart-scale-val";
-
-  // syncLabel odświeża napis mnożnika skali (1× = Auto).
-  function syncLabel() {
-    const z = getZoom();
-    label.textContent = z === 1 ? "1×" : `${z < 1 ? z.toFixed(2) : z.toFixed(1)}×`;
+  function canvasPos(e) {
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: (e.clientX - rect.left) * (canvas.width / Math.max(rect.width, 1)),
+      y: (e.clientY - rect.top) * (canvas.height / Math.max(rect.height, 1)),
+    };
   }
-  btnMinus.addEventListener("click", () => {
-    setZoom(getZoom() / ZOOM_STEP);
-    syncLabel();
+
+  function inPlot(nav, x, y) {
+    return x >= nav.plotL && x <= nav.plotR && y >= nav.plotTop && y <= nav.plotBot;
+  }
+
+  function snapshotView(nav) {
+    if (nav.kind === "time") {
+      return {
+        xMin: nav.t0,
+        xMax: nav.t1,
+        seriesY: nav.ranges.map(([lo, hi]) => ({ min: lo, max: hi })),
+      };
+    }
+    return { xMin: nav.xMin, xMax: nav.xMax, yMin: nav.yMin, yMax: nav.yMax };
+  }
+
+  function ensureView(nav) {
+    return getView() || snapshotView(nav);
+  }
+
+  canvas.addEventListener("wheel", (e) => {
+    const nav = canvas._nav;
+    if (!nav?.ready) return;
+    const { x, y } = canvasPos(e);
+    if (!inPlot(nav, x, y)) return;
+    e.preventDefault();
+    const factor = Math.min(2.5, Math.max(0.4, Math.exp(-e.deltaY * 0.0018)));
+    const view = ensureView(nav);
+    const pivotX = mapRange(x, nav.plotL, nav.plotR, view.xMin, view.xMax);
+    const [xMin, xMax] = zoomRange(view.xMin, view.xMax, pivotX, factor);
+    if (nav.kind === "time") {
+      const bases = view.seriesY || nav.ranges.map(([lo, hi]) => ({ min: lo, max: hi }));
+      const seriesY = bases.map((base) => {
+        const pivotY = mapRange(y, nav.plotBot, nav.plotTop, base.min, base.max);
+        const [nlo, nhi] = zoomRange(base.min, base.max, pivotY, factor);
+        return { min: nlo, max: nhi };
+      });
+      setView({ xMin, xMax, seriesY });
+    } else {
+      const pivotY = mapRange(y, nav.plotBot, nav.plotTop, view.yMin, view.yMax);
+      const [yMin, yMax] = zoomRange(view.yMin, view.yMax, pivotY, factor);
+      setView({ xMin, xMax, yMin, yMax });
+    }
+  }, { passive: false });
+
+  let pan = null;
+  canvas.addEventListener("mousedown", (e) => {
+    if (e.button !== 0) return;
+    const nav = canvas._nav;
+    if (!nav?.ready) return;
+    const { x, y } = canvasPos(e);
+    if (!inPlot(nav, x, y)) return;
+    e.preventDefault();
+    const view = ensureView(nav);
+    if (!getView()) setView(view);
+    pan = { x, y, view: getView() || view };
+    canvas.classList.add("is-panning");
   });
-  btnPlus.addEventListener("click", () => {
-    setZoom(getZoom() * ZOOM_STEP);
-    syncLabel();
+  window.addEventListener("mousemove", (e) => {
+    if (!pan) return;
+    const nav = canvas._nav;
+    if (!nav?.ready) return;
+    const { x, y } = canvasPos(e);
+    const dx = x - pan.x;
+    const dy = y - pan.y;
+    pan.x = x;
+    pan.y = y;
+    const v = pan.view;
+    const xSpan = v.xMax - v.xMin;
+    const plotW = nav.plotR - nav.plotL;
+    const plotH = nav.plotBot - nav.plotTop;
+    if (!(plotW > 0) || !(plotH > 0)) return;
+    const xMin = v.xMin - (dx / plotW) * xSpan;
+    const xMax = v.xMax - (dx / plotW) * xSpan;
+    if (nav.kind === "time") {
+      const seriesY = (v.seriesY || []).map((r) => {
+        const span = r.max - r.min;
+        const shift = (dy / plotH) * span;
+        return { min: r.min + shift, max: r.max + shift };
+      });
+      const next = { xMin, xMax, seriesY };
+      pan.view = next;
+      setView(next);
+    } else {
+      const ySpan = v.yMax - v.yMin;
+      const next = {
+        xMin,
+        xMax,
+        yMin: v.yMin + (dy / plotH) * ySpan,
+        yMax: v.yMax + (dy / plotH) * ySpan,
+      };
+      pan.view = next;
+      setView(next);
+    }
   });
-  btnAuto.addEventListener("click", () => {
-    setZoom(1);
-    syncLabel();
+  window.addEventListener("mouseup", () => {
+    if (!pan) return;
+    pan = null;
+    canvas.classList.remove("is-panning");
   });
-  bar.append(btnMinus, btnAuto, btnPlus, label);
-  syncLabel();
-  return { bar, syncLabel };
+  canvas.addEventListener("dblclick", (e) => {
+    e.preventDefault();
+    setView(null);
+  });
 }
 
 const chartsRoot = document.getElementById("charts-root");
 const chartBlocks = {};
-const customBlocks = new Map(); // id → { block, canvas, legend, selX, selY, warn, syncZoom }
+const customBlocks = new Map(); // id → { block, canvas, legend, selX, selY, warn }
 const MAX_CUSTOM_CHARTS = 6;
 let customIdSeq = 1;
 
@@ -888,15 +973,16 @@ customListEl.id = "custom-charts-list";
     head.className = "chart-head";
     const h = document.createElement("h4");
     h.textContent = p.title;
-    const scale = makeScaleControls(
-      () => getPresetZoom(p.id),
-      (z) => setPresetZoom(p.id, z),
-    );
-    head.append(h, scale.bar);
+    head.append(h);
 
     const canvas = document.createElement("canvas");
     canvas.width = 360;
     canvas.height = 180;
+    bindChartNav(
+      canvas,
+      () => getPresetView(p.id),
+      (view) => setPresetView(p.id, view),
+    );
     const legend = document.createElement("div");
     legend.className = "chart-legend";
     if (p.series) {
@@ -914,7 +1000,7 @@ customListEl.id = "custom-charts-list";
     }
     block.append(head, canvas, legend);
     chartsRoot.appendChild(block);
-    chartBlocks[p.id] = { block, canvas, preset: p, legend, syncZoom: scale.syncLabel };
+    chartBlocks[p.id] = { block, canvas, preset: p, legend };
   }
 
   chartsRoot.appendChild(customListEl);
@@ -925,16 +1011,6 @@ customListEl.id = "custom-charts-list";
   addBtn.textContent = "Dodaj wykres Y(X)";
   addBtn.onclick = () => addCustomChart();
   chartsRoot.appendChild(addBtn);
-
-  const clearBtn = document.createElement("button");
-  clearBtn.id = "btn-clear-charts";
-  clearBtn.type = "button";
-  clearBtn.textContent = "Wyczyść bufor";
-  clearBtn.onclick = () => {
-    chartStore.clear();
-    drawCharts();
-  };
-  chartsRoot.appendChild(clearBtn);
 }
 
 // fillSignalSelect wypełnia <select> listą SIGNAL_OPTIONS.
@@ -954,7 +1030,7 @@ function addCustomChart(xKey = "t", yKey = "cl") {
   if (uiState.charts.customs.length >= MAX_CUSTOM_CHARTS) return;
 
   const id = "c" + customIdSeq++;
-  const entry = { id, x: xKey, y: yKey, zoom: 1 };
+  const entry = { id, x: xKey, y: yKey, view: null };
   uiState.charts.customs.push(entry);
 
   const block = document.createElement("div");
@@ -965,14 +1041,7 @@ function addCustomChart(xKey = "t", yKey = "cl") {
   head.className = "chart-head";
   const h = document.createElement("h4");
   h.textContent = "Wykres własny Y(X)";
-  const scale = makeScaleControls(
-    () => entry.zoom ?? 1,
-    (z) => {
-      entry.zoom = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z));
-      drawCharts();
-    },
-  );
-  head.append(h, scale.bar);
+  head.append(h);
 
   const builder = document.createElement("div");
   builder.className = "chart-custom-builder";
@@ -995,6 +1064,7 @@ function addCustomChart(xKey = "t", yKey = "cl") {
   function onChange() {
     entry.x = selX.value;
     entry.y = selY.value;
+    entry.view = null;
     warn.hidden = entry.x !== entry.y;
     drawCharts();
   }
@@ -1013,6 +1083,14 @@ function addCustomChart(xKey = "t", yKey = "cl") {
   const canvas = document.createElement("canvas");
   canvas.width = 360;
   canvas.height = 180;
+  bindChartNav(
+    canvas,
+    () => entry.view || null,
+    (view) => {
+      entry.view = view;
+      drawCharts();
+    },
+  );
   const legend = document.createElement("div");
   legend.className = "chart-legend";
   const span = document.createElement("span");
@@ -1022,7 +1100,7 @@ function addCustomChart(xKey = "t", yKey = "cl") {
 
   block.append(head, builder, canvas, legend);
   customListEl.appendChild(block);
-  customBlocks.set(id, { block, canvas, legend, selX, selY, warn, syncZoom: scale.syncLabel });
+  customBlocks.set(id, { block, canvas, legend, selX, selY, warn });
   syncAddButton();
   drawCharts();
 }
@@ -1132,14 +1210,15 @@ function seriesRange(samples, key) {
 
 // drawTimeSeries: osie z podziałką; każda seria ma własną skalę Y.
 // Lewa oś = 1. seria, prawa = 2. (jeśli jest); dalsze tylko w legendzie.
-// zoom>1 przybliża względem środka zakresu każdej serii.
-function drawTimeSeries(canvas, samples, series, zoom = 1) {
+// view: zablokowane okno {xMin,xMax,seriesY[]} albo null = auto.
+function drawTimeSeries(canvas, samples, series, view = null) {
   const { ctx, w, h, dpr } = fitCanvas(canvas);
   const pad = { l: 48 * dpr, r: series.length > 1 ? 48 * dpr : 12 * dpr, t: 12 * dpr, b: 28 * dpr };
   const fs = Math.max(10, 11 * dpr);
   ctx.clearRect(0, 0, w, h);
   ctx.fillStyle = "rgba(0,0,0,0.35)";
   ctx.fillRect(0, 0, w, h);
+  canvas._nav = { ready: false };
   if (samples.length < 2) {
     ctx.fillStyle = "rgba(255,255,255,0.45)";
     ctx.font = `${fs}px sans-serif`;
@@ -1147,17 +1226,28 @@ function drawTimeSeries(canvas, samples, series, zoom = 1) {
     return;
   }
 
-  const t0 = samples[0].t;
-  const t1 = samples[samples.length - 1].t;
-  const ranges = series.map((ser) => {
-    const [lo, hi] = seriesRange(samples, ser.key);
-    return applyZoom(lo, hi, zoom);
+  let t0 = samples[0].t;
+  let t1 = samples[samples.length - 1].t;
+  if (view && Number.isFinite(view.xMin) && Number.isFinite(view.xMax) && view.xMax > view.xMin) {
+    t0 = view.xMin;
+    t1 = view.xMax;
+  }
+  const ranges = series.map((ser, i) => {
+    if (view?.seriesY?.[i] && view.seriesY[i].max > view.seriesY[i].min) {
+      return [view.seriesY[i].min, view.seriesY[i].max];
+    }
+    return seriesRange(samples, ser.key);
   });
+
+  const plotL = pad.l;
+  const plotR = w - pad.r;
+  const plotTop = pad.t;
+  const plotBot = h - pad.b;
 
   // Ramka obszaru wykresu
   ctx.strokeStyle = "rgba(255,255,255,0.25)";
   ctx.lineWidth = Math.max(1, dpr);
-  ctx.strokeRect(pad.l, pad.t, w - pad.l - pad.r, h - pad.t - pad.b);
+  ctx.strokeRect(plotL, plotTop, plotR - plotL, plotBot - plotTop);
 
   // Podziałka czasu (oś X)
   const tTicks = niceTicks(t0, t1, 4);
@@ -1165,24 +1255,23 @@ function drawTimeSeries(canvas, samples, series, zoom = 1) {
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
   for (const tv of tTicks) {
-    const x = mapRange(tv, t0, t1, pad.l, w - pad.r);
+    const x = mapRange(tv, t0, t1, plotL, plotR);
+    if (x < plotL - 0.5 || x > plotR + 0.5) continue;
     ctx.strokeStyle = "rgba(255,255,255,0.12)";
     ctx.beginPath();
-    ctx.moveTo(x, pad.t);
-    ctx.lineTo(x, h - pad.b);
+    ctx.moveTo(x, plotTop);
+    ctx.lineTo(x, plotBot);
     ctx.stroke();
     ctx.strokeStyle = "rgba(255,255,255,0.45)";
     ctx.beginPath();
-    ctx.moveTo(x, h - pad.b);
-    ctx.lineTo(x, h - pad.b + 4 * dpr);
+    ctx.moveTo(x, plotBot);
+    ctx.lineTo(x, plotBot + 4 * dpr);
     ctx.stroke();
     ctx.fillStyle = "rgba(255,255,255,0.65)";
-    ctx.fillText(formatTick(tv) + "s", x, h - pad.b + 6 * dpr);
+    ctx.fillText(formatTick(tv) + "s", x, plotBot + 6 * dpr);
   }
 
   // Podziałka Y: lewa (seria 0) i opcjonalnie prawa (seria 1)
-  const plotTop = pad.t;
-  const plotBot = h - pad.b;
   const axisSpecs = [
     { idx: 0, side: "left" },
     ...(series.length > 1 ? [{ idx: 1, side: "right" }] : []),
@@ -1197,23 +1286,22 @@ function drawTimeSeries(canvas, samples, series, zoom = 1) {
     ctx.textAlign = ax.side === "left" ? "right" : "left";
     for (const yv of ticks) {
       const y = mapRange(yv, yMin, yMax, plotBot, plotTop);
-      // Po zoomie pomijamy podziałkę poza ramką wykresu.
       if (y < plotTop - 0.5 || y > plotBot + 0.5) continue;
       ctx.globalAlpha = 0.15;
       ctx.beginPath();
-      ctx.moveTo(pad.l, y);
-      ctx.lineTo(w - pad.r, y);
+      ctx.moveTo(plotL, y);
+      ctx.lineTo(plotR, y);
       ctx.stroke();
       ctx.globalAlpha = 1;
       ctx.beginPath();
       if (ax.side === "left") {
-        ctx.moveTo(pad.l - 4 * dpr, y);
-        ctx.lineTo(pad.l, y);
-        ctx.fillText(formatTick(yv), pad.l - 6 * dpr, y);
+        ctx.moveTo(plotL - 4 * dpr, y);
+        ctx.lineTo(plotL, y);
+        ctx.fillText(formatTick(yv), plotL - 6 * dpr, y);
       } else {
-        ctx.moveTo(w - pad.r, y);
-        ctx.lineTo(w - pad.r + 4 * dpr, y);
-        ctx.fillText(formatTick(yv), w - pad.r + 6 * dpr, y);
+        ctx.moveTo(plotR, y);
+        ctx.lineTo(plotR + 4 * dpr, y);
+        ctx.fillText(formatTick(yv), plotR + 6 * dpr, y);
       }
       ctx.stroke();
     }
@@ -1222,7 +1310,7 @@ function drawTimeSeries(canvas, samples, series, zoom = 1) {
   // Serie przycięte do ramki — przy zoomie nie wychodzą na etykiety osi.
   ctx.save();
   ctx.beginPath();
-  ctx.rect(pad.l, pad.t, w - pad.l - pad.r, h - pad.t - pad.b);
+  ctx.rect(plotL, plotTop, plotR - plotL, plotBot - plotTop);
   ctx.clip();
   series.forEach((ser, i) => {
     const [yMin, yMax] = ranges[i];
@@ -1233,7 +1321,7 @@ function drawTimeSeries(canvas, samples, series, zoom = 1) {
     ctx.beginPath();
     let started = false;
     for (const s of samples) {
-      const x = mapRange(s.t, t0, t1, pad.l, w - pad.r);
+      const x = mapRange(s.t, t0, t1, plotL, plotR);
       const y = mapRange(s[ser.key], yMin, yMax, plotBot, plotTop);
       if (!started) {
         ctx.moveTo(x, y);
@@ -1243,20 +1331,29 @@ function drawTimeSeries(canvas, samples, series, zoom = 1) {
     ctx.stroke();
   });
   ctx.restore();
+
+  canvas._nav = {
+    ready: true,
+    kind: "time",
+    plotL, plotR, plotTop, plotBot,
+    t0, t1,
+    ranges,
+  };
 }
 
 // drawXY rysuje przebieg Y(X) z podziałką.
 // equalAspect=true (trajektoria): wspólna skala metrów; false: osobne skale osi.
-// zoom>1 przybliża względem środka zakresu.
+// view: zablokowane okno {xMin,xMax,yMin,yMax} albo null = auto.
 function drawXY(canvas, samples, xy, opts = {}) {
   const equalAspect = !!opts.equalAspect;
-  const zoom = opts.zoom ?? 1;
+  const view = opts.view || null;
   const { ctx, w, h, dpr } = fitCanvas(canvas);
   const pad = { l: 48 * dpr, r: 12 * dpr, t: 12 * dpr, b: 28 * dpr };
   const fs = Math.max(10, 11 * dpr);
   ctx.clearRect(0, 0, w, h);
   ctx.fillStyle = "rgba(0,0,0,0.35)";
   ctx.fillRect(0, 0, w, h);
+  canvas._nav = { ready: false };
   if (samples.length < 2) {
     ctx.fillStyle = "rgba(255,255,255,0.45)";
     ctx.font = `${fs}px sans-serif`;
@@ -1275,7 +1372,12 @@ function drawXY(canvas, samples, xy, opts = {}) {
   if (xMax === xMin) { xMin -= 1; xMax += 1; }
   if (yMax === yMin) { yMin -= 1; yMax += 1; }
 
-  if (equalAspect) {
+  if (view
+    && Number.isFinite(view.xMin) && Number.isFinite(view.xMax) && view.xMax > view.xMin
+    && Number.isFinite(view.yMin) && Number.isFinite(view.yMax) && view.yMax > view.yMin) {
+    xMin = view.xMin; xMax = view.xMax;
+    yMin = view.yMin; yMax = view.yMax;
+  } else if (equalAspect) {
     // Trajektoria w metrach: kwadratowa skala (bez zniekształcenia toru).
     const cx = (xMin + xMax) / 2;
     const cy = (yMin + yMax) / 2;
@@ -1290,8 +1392,6 @@ function drawXY(canvas, samples, xy, opts = {}) {
     xMin -= xPad; xMax += xPad;
     yMin -= yPad; yMax += yPad;
   }
-  [xMin, xMax] = applyZoom(xMin, xMax, zoom);
-  [yMin, yMax] = applyZoom(yMin, yMax, zoom);
 
   ctx.strokeStyle = "rgba(255,255,255,0.25)";
   ctx.lineWidth = Math.max(1, dpr);
@@ -1371,6 +1471,13 @@ function drawXY(canvas, samples, xy, opts = {}) {
   ctx.arc(lx, ly, Math.max(3, 3.5 * dpr), 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
+
+  canvas._nav = {
+    ready: true,
+    kind: "xy",
+    plotL, plotR, plotTop, plotBot,
+    xMin, xMax, yMin, yMax,
+  };
 }
 
 // drawCharts odświeża włączone wykresy w prawym panelu (presety + custom).
@@ -1379,27 +1486,26 @@ function drawCharts() {
   for (const p of CHART_PRESETS) {
     if (!uiState.charts[p.id]) continue;
     const block = chartBlocks[p.id];
-    const { canvas, legend, syncZoom } = block;
-    const zoom = getPresetZoom(p.id);
-    if (syncZoom) syncZoom();
-    // Legenda: aktualny zakres skali przy każdej serii
-    if (p.series && samples.length >= 2) {
-      [...legend.querySelectorAll("span")].forEach((span, i) => {
-        const ser = p.series[i];
-        if (!ser) return;
-        const [lo0, hi0] = seriesRange(samples, ser.key);
-        const [lo, hi] = applyZoom(lo0, hi0, zoom);
-        span.style.setProperty("--swatch", CHART_COLORS[i % CHART_COLORS.length]);
-        span.textContent = `${ser.label}: ${formatTick(lo)}…${formatTick(hi)}`;
-      });
-    }
+    const { canvas, legend } = block;
+    const view = getPresetView(p.id);
     if (p.xy) {
       drawXY(canvas, samples, p.xy, {
         equalAspect: p.xy.equalAspect !== false,
-        zoom,
+        view,
       });
     } else {
-      drawTimeSeries(canvas, samples, p.series, zoom);
+      drawTimeSeries(canvas, samples, p.series, view);
+    }
+    // Legenda: aktualny zakres skali przy każdej serii (po narysowaniu / z view).
+    if (p.series && samples.length >= 2) {
+      const ranges = canvas._nav?.ranges;
+      [...legend.querySelectorAll("span")].forEach((span, i) => {
+        const ser = p.series[i];
+        if (!ser) return;
+        const [lo, hi] = ranges?.[i] || seriesRange(samples, ser.key);
+        span.style.setProperty("--swatch", CHART_COLORS[i % CHART_COLORS.length]);
+        span.textContent = `${ser.label}: ${formatTick(lo)}…${formatTick(hi)}`;
+      });
     }
   }
 
@@ -1407,8 +1513,7 @@ function drawCharts() {
   for (const entry of uiState.charts.customs) {
     const ui = customBlocks.get(entry.id);
     if (!ui) continue;
-    const { canvas, legend, syncZoom } = ui;
-    if (syncZoom) syncZoom();
+    const { canvas, legend } = ui;
     const span = legend.querySelector("span");
     if (span) {
       span.style.setProperty("--swatch", CHART_COLORS[0]);
@@ -1422,6 +1527,7 @@ function drawCharts() {
       ctx.fillStyle = "rgba(224,163,91,0.9)";
       ctx.font = `${Math.max(10, 11 * dpr)}px sans-serif`;
       ctx.fillText("Osie X i Y muszą być różne", 12 * dpr, h / 2);
+      canvas._nav = { ready: false };
       continue;
     }
     drawXY(canvas, samples, {
@@ -1431,7 +1537,7 @@ function drawCharts() {
       ylabel: signalLabel(entry.y),
     }, {
       equalAspect: false,
-      zoom: entry.zoom ?? 1,
+      view: entry.view || null,
     });
   }
 }
