@@ -9,12 +9,12 @@ Symulacja 2D lądowania drugiego stopnia Starship z przechwyceniem przez ramiona
 | Warstwa | Pakiet | Odpowiedzialność |
 |---|---|---|
 | Model obiektu | `internal/rocket` | Dynamika 2D: ciąg z TVC, aerodynamika, zużycie paliwa, kryteria chwytu, kolizje |
-| Wiatr | `internal/wind` | Deterministyczny model wiatru bocznego \(W_x(t, h)\) |
+| Wiatr | `internal/wind` | Deterministyczny model wiatru bocznego $W_x(t, h)$ |
 | Sterowanie | `internal/control` | Bezstanowe funkcje regulatorów; parametry w strukturach konfiguracji |
 | Sesja | `internal/server` | Fazy lotu, stan regulatorów, walidacja konfiguracji, WebSocket, telemetria |
 | Wizualizacja | `cmd/web`, `web/` | Three.js, wykresy i panel parametrów (bez toolchaina frontendowego) |
 
-Regulatory nie mają dostępu do modelu wiatru ani aerodynamiki — obie wielkości są dla nich zakłóceniami. Jedyną informacją o obiekcie, z której korzystają, są masa, maksymalny ciąg i autorytet gimbala \(T L / I\).
+Regulatory nie mają dostępu do modelu wiatru ani aerodynamiki — obie wielkości są dla nich zakłóceniami. Jedyną informacją o obiekcie, z której korzystają, są masa, maksymalny ciąg i autorytet gimbala $T L / I$.
 
 Wartości domyślne są zdefiniowane w Go (`server.DefaultSessionConfig`). `DEFAULT_PARAMS` w `web/app.js` musi im odpowiadać, a zakresy suwaków — zakresom w `sanitizeSessionConfig`.
 
@@ -31,7 +31,7 @@ Wartości domyślne są zdefiniowane w Go (`server.DefaultSessionConfig`). `DEFA
 | Limit gimbala / prędkość gimbala | 0.4 rad / 1.5 rad/s |
 | Wysokość ramion wieży | 125 m |
 
-Chwyt dwuokienny: **Approach** (\(|X| \le 10\) m, \(Y \in [120, 165]\), luźniejsze prędkości) uruchamia zamykanie ramion (~2.5 s, `catchProgress`); **Lock** (\(|X| \le 5\) m, \(|Y - 125| \le 1.5\) m, \(|V| \le 1\) m/s) + domknięte ramiona → `caught`.
+Chwyt dwuokienny: **Approach** ($|X| \le 10$ m, $Y \in [120, 165]$, luźniejsze prędkości) uruchamia zamykanie ramion (~2.5 s, `catchProgress`); **Lock** ($|X| \le 5$ m, $|Y - 125| \le 1.5$ m, $|V| \le 1$ m/s) + domknięte ramiona → `caught`.
 
 ## Spis treści
 

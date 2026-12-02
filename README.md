@@ -1,5 +1,7 @@
 # rocket-sim
 
+[![CI](https://github.com/luk-sledz/rocket-sim/actions/workflows/ci.yml/badge.svg)](https://github.com/luk-sledz/rocket-sim/actions/workflows/ci.yml)
+
 Dwuwymiarowa symulacja **soft catch** drugiego stopnia Starship — od belly flopu, przez flip i landing burn, aż do przechwycenia przez ramiona wieży (Mechazilla).
 
 Backend w Go liczy dynamikę, aerodynamikę i kaskadę regulatorów; przeglądarka (Three.js + WebSocket) pokazuje lot na żywo, telemetrię i panel strojenia parametrów.
@@ -25,7 +27,7 @@ go run ./cmd/web          # sam serwer HTTP/WebSocket
 go run ./cmd/simulator    # przebieg w terminalu (bez UI)
 ```
 
-Po starcie UI: **Start** uruchamia lot z domyślnego belly flopu; suwaki zmieniają gains, IC, wiatr i parametry flipu na żywo.
+Po starcie UI: **Start** uruchamia lot z domyślnego belly flopu; suwaki zmieniają na żywo nastawy regulatorów, warunki początkowe, wiatr i parametry flipu.
 
 ## Testy
 
@@ -51,7 +53,7 @@ web/                       Three.js, wykresy, panel parametrów
 docs/                      dokumentacja równań i strojenia
 ```
 
-Regulatory nie znają modelu wiatru ani aerodynamiki — traktują je jako zakłócenia. Jedyna informacja o obiekcie wykorzystywana w sterowaniu to masa, maksymalny ciąg i autorytet gimbala \(T L / I\).
+Regulatory nie znają modelu wiatru ani aerodynamiki — traktują je jako zakłócenia. Jedyna informacja o obiekcie wykorzystywana w sterowaniu to masa, maksymalny ciąg i autorytet gimbala $T L / I$.
 
 Źródłem prawdy dla wartości domyślnych jest `server.DefaultSessionConfig`; `DEFAULT_PARAMS` w `web/app.js` musi im odpowiadać, a zakresy suwaków — `sanitizeSessionConfig`.
 
@@ -67,7 +69,7 @@ Regulatory nie znają modelu wiatru ani aerodynamiki — traktują je jako zakł
 | Ramię dyszy / limit gimbala | 15 m / 0.4 rad (1.5 rad/s) |
 | Wysokość ramion wieży | 125 m |
 
-**Chwyt:** Approach (\(|X| \le 10\) m, \(Y \in [120, 165]\)) uruchamia zamykanie ramion (~2.5 s); Lock (\(|X| \le 5\) m, \(|Y-125| \le 1.5\) m, \(|V| \le 1\) m/s) + domknięte ramiona → `caught`.
+**Chwyt:** Approach ($|X| \le 10$ m, $Y \in [120, 165]$) uruchamia zamykanie ramion (~2.5 s); Lock ($|X| \le 5$ m, $|Y-125| \le 1.5$ m, $|V| \le 1$ m/s) + domknięte ramiona → `caught`.
 
 ## Dokumentacja
 
@@ -79,4 +81,6 @@ Szczegółowe równania, fazy lotu, strojenie i bibliografia NASA (crossflow / s
 
 ## Licencja
 
-[MIT](LICENSE)
+Kod źródłowy: [MIT](LICENSE).
+
+Model 3D `web/models/starship.glb` nie jest objęty licencją MIT: to uproszczona i wyeksportowana do formatu glTF wersja modelu [„SpaceX Starship Block 3”](https://sketchfab.com/3d-models/spacex-starship-block-3-6f6c6f88a3eb4b4d822fdca66733fbb2) autorstwa [Clarence365](https://sketchfab.com/clarence365), udostępnionego na licencji [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).

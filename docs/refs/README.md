@@ -7,7 +7,7 @@
 1. **Jorgensen, L. H.** — NASA TN D-7228 (1973)  
    *A method for estimating static aerodynamic characteristics for slender bodies of circular and noncircular cross section alone and with lifting surfaces at angles of attack from 0° to 90°*  
    - [NTRS](https://ntrs.nasa.gov/citations/19730012271)  
-   - Wykorzystanie: wkład lepkościowego crossflow \(\propto C_{dn}\sin^{2}\alpha\) do siły normalnej. Bez implementacji pełnej metody \(C_N\), \(C_A\), \(C_m\).
+   - Wykorzystanie: wkład lepkościowego crossflow $\propto C_{dn}\sin^{2}\alpha$ do siły normalnej. Bez implementacji pełnej metody $C_N$, $C_A$, $C_m$.
 
 2. **Jorgensen, L. H.** — NASA TR R-474 (1977)  
    *Prediction of static aerodynamic characteristics for slender bodies alone and with lifting surfaces to very high angles of attack*  
@@ -27,4 +27,4 @@
 
 ## Licencja / atrybucja
 
-Raporty NASA NTRS są utworami Rządu Stanów Zjednoczonych dostępnymi do użytku publicznego. W cytowaniu należy podawać numer raportu (np. TN D-7228). Repozytorium implementuje uproszczony model (\(C_d\), \(C_l\) w osiach wiatru) i nie deklaruje zgodności jeden-do-jednego z przywołanymi metodami.
+Raporty NASA NTRS są utworami Rządu Stanów Zjednoczonych dostępnymi do użytku publicznego. W cytowaniu należy podawać numer raportu (np. TN D-7228). Repozytorium implementuje uproszczony model ($C_d$, $C_l$ w osiach wiatru) i nie deklaruje zgodności jeden-do-jednego z przywołanymi metodami.
