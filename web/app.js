@@ -26,7 +26,7 @@ document.body.appendChild(renderer.domElement);
 // Obracanie/zoom myszką wokół punktu, na który patrzy kamera (target).
 const controls = new OrbitControls(camera, renderer.domElement);
 // needsRender: rysujemy scenę tylko, gdy coś się zmieniło (nowy stan, kamera,
-// ruch ramion, płomień). Bez tego pauza mieliła GPU na pełnych FPS.
+// ruch ramion, płomień). Dzięki temu w pauzie GPU nie renderuje niepotrzebnie klatek.
 let needsRender = true;
 controls.addEventListener("change", () => { needsRender = true; });
 controls.target.set(0, 100, 0);
@@ -421,7 +421,7 @@ function clearExplosion() {
   rocket.visible = true;
 }
 
-// startExplosion odpala ogień + czarne odłamki w pozycji świata (pose przy crashu).
+// startExplosion uruchamia efekt ognia i odłamków w miejscu rozbicia (współrzędne świata).
 function startExplosion(x, y) {
   clearExplosion();
   boomActive = true;
@@ -557,25 +557,18 @@ new GLTFLoader().load(
     // Box3 liczy w układzie świata — dlatego mierzymy PRZED dodaniem do rakiety,
     // wtedy wynik jest w metrach względem środka modelu.
     const box = new THREE.Box3().setFromObject(gltf.scene);
-    const size = box.getSize(new THREE.Vector3());
     flameGroup.position.y = box.min.y + MODEL_Y_OFFSET;
     modelOffset.add(gltf.scene);
     rocket.remove(body, nose);
     body.geometry.dispose();
     nose.geometry.dispose();
     needsRender = true;
-    console.log(
-      "starship.glb size (m):",
-      size.x.toFixed(1), size.y.toFixed(1), size.z.toFixed(1),
-      " nozzleY=", flameGroup.position.y.toFixed(1)
-    );
   },
   undefined,
   (err) => console.error("starship.glb:", err)
 );
 
 // ---------- panel UI: stan widoczności i dane z serwera ----------
-// uiState trzyma wybory panelu. Wykresy/parametry dojdą w kolejnych krokach.
 // fmtNum formatuje liczbę ze znakiem i stałą szerokością (spacje z lewej).
 // width = łączna liczba znaków wraz ze znakiem i częścią ułamkową.
 function fmtNum(v, decimals, width) {
@@ -618,9 +611,10 @@ const DEFAULT_LIVE = new Set([
   "t", "phase", "x", "y", "vx", "vy", "angle", "gimbal", "fuel",
 ]);
 
+// uiState trzyma wybory użytkownika w panelach: kanały telemetrii, wykresy i parametry.
 const uiState = {
   live: Object.fromEntries(LIVE_FIELDS.map((f) => [f.key, DEFAULT_LIVE.has(f.key)])),
-  // enabled: które presety są widoczne; custom dojdzie w następnym kroku
+  // Flagi widoczności presetów wykresów.
   charts: {
     vertical: true,
     lateral: false,
@@ -678,11 +672,11 @@ function updateHud(s) {
     liveBar.appendChild(empty);
   }
 
-  // Napis tylko po rozstrzygnięciu: sukces albo nieudane łapanie (bez „w toku”).
+  // Napis tylko po rozstrzygnięciu lotu: chwyt albo rozbicie.
   if (s.caught) {
-    statusEl.textContent = "łapanie udane";
+    statusEl.textContent = "Chwyt udany";
   } else if (s.crashed) {
-    statusEl.textContent = "nieudane łapanie";
+    statusEl.textContent = "Chwyt nieudany";
   } else {
     statusEl.textContent = "";
   }
@@ -744,7 +738,7 @@ const CHART_PRESETS = [
   {
     id: "attitude",
     title: "Pochylenie / TVC",
-    // Stock: θ + δg; ω dostępne we własnym Y(X) / telemetrii.
+    // Prędkość kątowa ω jest dostępna w telemetrii i we własnych wykresach Y(X).
     series: [
       { key: "angle", label: "Pochylenie θ [°]" },
       { key: "gimbal", label: "Gimbal δg [°]" },
@@ -1445,7 +1439,7 @@ function drawCharts() {
 window.addEventListener("resize", () => drawCharts());
 
 // Kamera podąża za rakietą: przesuwamy target i kamerę o tę samą różnicę,
-// więc OrbitControls zachowuje Twój kąt i odległość.
+// więc OrbitControls zachowuje kąt i odległość ustawione przez użytkownika.
 function follow(pos) {
   const d = pos.clone().sub(controls.target);
   camera.position.add(d);
@@ -1521,7 +1515,7 @@ window.addEventListener("resize", () => {
   needsRender = true;
 });
 
-// ---------- Konfiguracja: suwaki gains + IC (Zastosuj / Przywróć domyślne przez WS) ----------
+// ---------- Konfiguracja: nastawy regulatorów i warunki początkowe (wysyłane przez WS) ----------
 // DEFAULT_PARAMS musi być zgodne z server.DefaultSessionConfig() w Go.
 const DEFAULT_PARAMS = {
   altitude: { brakeAccel: 4.8, tau: 0.92, velKp: 5.19 },
@@ -1541,7 +1535,7 @@ const DEFAULT_PARAMS = {
 };
 
 
-// PARAM_SECTIONS: dwa zamykane foldy — Regulatory (gains) i Warunki początkowe (IC).
+// PARAM_SECTIONS: dwie zwijane sekcje — Regulatory i Warunki początkowe.
 // Zakresy suwaków jak sanitizeSessionConfig w Go.
 const PARAM_SECTIONS = [
   {
@@ -1557,7 +1551,7 @@ const PARAM_SECTIONS = [
         ],
       },
       {
-        // Lateral: X → Vx_des → θ_cmd (nie „regulator pochylenia”).
+        // Kaskada boczna: X → Vx_des → θ_cmd.
         group: "Pozycja boczna",
         fields: [
           { path: ["lateral", "posKp"], label: "Kp pozycji X", min: 0, max: 0.5, step: 0.01 },

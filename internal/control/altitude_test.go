@@ -13,7 +13,7 @@ func TestAltitudeSoftCatch(t *testing.T) {
 	for i := 0; i < 4000; i++ { // 40 s
 		r.Throttle = AltitudeThrottle(
 			r.Pos.Y, r.Vel.Y, rocket.TowerHeight,
-			r.Mass(), r.MaxThrust, r.Angle, dt,
+			r.Mass(), r.MaxThrust, r.Angle,
 			DefaultAltitudeConfig,
 		)
 		r.Step(dt)
@@ -27,7 +27,7 @@ func TestAltitudeSoftCatch(t *testing.T) {
 // hover nie wybucha do Inf/NaN, a wynik zostaje w [0, 1].
 func TestAltitudeThrottleLargeAngle(t *testing.T) {
 	for _, a := range []float64{math.Pi / 2, -math.Pi / 2, 2.0} {
-		u := AltitudeThrottle(500, -50, rocket.TowerHeight, 1.5e5, rocket.DefaultMaxThrust, a, 0.005, DefaultAltitudeConfig)
+		u := AltitudeThrottle(500, -50, rocket.TowerHeight, 1.5e5, rocket.DefaultMaxThrust, a, DefaultAltitudeConfig)
 		if math.IsNaN(u) || math.IsInf(u, 0) || u < 0 || u > 1 {
 			t.Fatalf("θ=%.3f: u=%v", a, u)
 		}

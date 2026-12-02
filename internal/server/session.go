@@ -1,4 +1,4 @@
-// Package server łączy plant (rocket), wiatr i regulatory w jedną sesję
+// Package server łączy model rakiety (rocket), wiatr i regulatory w jedną sesję
 // symulacji: fazy freefall → flip → catch, walidację konfiguracji,
 // telemetrię oraz serwer HTTP/WebSocket dla UI.
 //
@@ -199,7 +199,7 @@ func sanitizeSessionConfig(cfg SessionConfig) (SessionConfig, error) {
 	s.Wind.GustPeriod = clamp(s.Wind.GustPeriod, 2, 60)
 
 	if invalid {
-		return s, fmt.Errorf("set config: wykryto niefinitywne liczby (NaN/Inf)")
+		return s, fmt.Errorf("set config: wartości NaN/Inf zastąpiono domyślnymi")
 	}
 	return s, nil
 }
@@ -413,14 +413,14 @@ func (s *Session) controlCatch(dt float64) {
 	cfg := s.cfg
 	r.Throttle = control.AltitudeThrottle(
 		r.Pos.Y, r.Vel.Y, rocket.TowerHeight,
-		r.Mass(), r.MaxThrust, r.Angle, dt, cfg.Altitude,
+		r.Mass(), r.MaxThrust, r.Angle, cfg.Altitude,
 	)
 	desiredVx := control.LateralDesiredVx(r.Pos.X, cfg.Lateral)
 	r.AngleCmd, s.latInteg = control.LateralAngleFromVx(r.Vel.X, desiredVx, s.latInteg, dt, cfg.Lateral)
 	r.GimbalCmd = control.AttitudeGimbal(r.Angle, r.AngleCmd, r.AngularVel, r.GimbalAuthority(), cfg.Attitude)
 }
 
-// Run wywołuje Tick co dt
+// Run wywołuje Tick(dt) co dt sekund czasu rzeczywistego; nie kończy się.
 func (s *Session) Run(dt float64) {
 	ticker := time.NewTicker(time.Duration(dt * float64(time.Second)))
 	defer ticker.Stop()

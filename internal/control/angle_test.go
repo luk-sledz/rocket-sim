@@ -15,7 +15,7 @@ func TestLateralSoftCatch(t *testing.T) {
 	for i := 0; i < 8000; i++ {
 		r.Throttle = AltitudeThrottle(
 			r.Pos.Y, r.Vel.Y, rocket.TowerHeight,
-			r.Mass(), r.MaxThrust, r.Angle, dt,
+			r.Mass(), r.MaxThrust, r.Angle,
 			DefaultAltitudeConfig,
 		)
 		desiredVx := LateralDesiredVx(r.Pos.X, DefaultLateralConfig)

@@ -58,7 +58,7 @@ func handleWS(s *Session) http.HandlerFunc {
 						s.Reset()
 					}
 				case "reset_params":
-					// Przywraca gains + IC do DefaultSessionConfig (źródło prawdy w Go).
+					// Przywraca nastawy regulatorów i warunki początkowe z DefaultSessionConfig.
 					s.ResetConfig()
 					if msg.ResetSim {
 						s.Reset()

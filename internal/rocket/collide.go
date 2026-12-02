@@ -27,7 +27,7 @@ const (
 // HullMaxX zwraca najbardziej wysunięty w +X punkt pochylonego kadłuba
 // (oś HullAft…HullNose, dyski o promieniu HullRadius — jak HullHitsTower)
 // spośród stacji poniżej szczytu wieży (TowerTop + zapas); −Inf gdy cały
-// kadłub jest wyżej. Max X dysku to zawsze cx+HullRadius (nie r|cos θ|).
+// kadłub jest wyżej. Skrajny punkt dysku w +X to cx+HullRadius niezależnie od kąta.
 func HullMaxX(x, y, angle float64) float64 {
 	sin, cos := math.Sin(angle), math.Cos(angle)
 	best := math.Inf(-1)
@@ -79,12 +79,12 @@ func HullHitsGround(x, y, angle float64) bool {
 	return false
 }
 
-// HitsTower zwraca true, gdy bieżąca pose rakiety koliduje z trzonem wieży.
+// HitsTower zwraca true, gdy rakieta w bieżącej pozycji i orientacji koliduje z trzonem wieży.
 func (r *Rocket) HitsTower() bool {
 	return HullHitsTower(r.Pos.X, r.Pos.Y, r.Angle)
 }
 
-// HitsGround zwraca true, gdy bieżąca pose koliduje z ziemią lub podestem.
+// HitsGround zwraca true, gdy rakieta w bieżącej pozycji i orientacji koliduje z ziemią lub podestem.
 func (r *Rocket) HitsGround() bool {
 	return HullHitsGround(r.Pos.X, r.Pos.Y, r.Angle)
 }

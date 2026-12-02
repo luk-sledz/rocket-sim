@@ -1,8 +1,8 @@
 // Package rocket modeluje rakietę 2D w skali Starship: dynamikę z TVC,
 // zużycie paliwa, aerodynamikę w osiach wiatru oraz kryteria soft catch.
 //
-// Pakiet nie zna regulatorów ani sesji — to czysty „plant”. Kolizje:
-// collide.go. Równania aero: docs/physics/aero.md.
+// Pakiet nie zna regulatorów ani sesji — to wyłącznie model obiektu sterowania.
+// Kolizje: collide.go. Równania aero: docs/physics/aero.md.
 package rocket
 
 import (
@@ -34,7 +34,7 @@ const (
 	// Wieża chwytająca (Mechazilla) — geometria i kryteria przechwytu
 	TowerHeight = 125.0 // m — wysokość ramion wieży chwytającej (wieża 140 m)
 
-	// Approach: duże okno — start zamykania ramion (jak SpaceX przy podejściu).
+	// Approach: szerokie okno podejścia — wejście w nie rozpoczyna zamykanie ramion.
 	ApproachTolX  = 10.0             // m — |X|
 	ApproachYMin  = TowerHeight - 5  // m — dolna krawędź podejścia
 	ApproachYMax  = TowerHeight + 40 // m — górna krawędź (schodzenie z góry)

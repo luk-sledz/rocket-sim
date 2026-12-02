@@ -49,12 +49,10 @@ func AltitudeDesiredVy(posY, target float64, cfg AltitudeConfig) float64 {
 
 // AltitudeThrottle zwraca przepustnicę w [0, 1]:
 // a_cmd = g + VelKp·(v_des − velY), u = m·a_cmd / (T·max(cos θ, minHoverCos)).
-// Parametr dt jest nieużywany (regulator bezstanowy).
 func AltitudeThrottle(
-	posY, velY, target, mass, maxThrust, angle, dt float64,
+	posY, velY, target, mass, maxThrust, angle float64,
 	cfg AltitudeConfig,
 ) float64 {
-	_ = dt
 	vDes := AltitudeDesiredVy(posY, target, cfg)
 	acc := g + cfg.VelKp*(vDes-velY)
 	return clamp01(mass * acc / (maxThrust * math.Max(math.Cos(angle), minHoverCos)))

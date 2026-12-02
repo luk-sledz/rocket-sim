@@ -31,7 +31,7 @@ type StateMsg struct {
 }
 
 // Snapshot buduje StateMsg z aktualnego stanu rakiety i flag sesji.
-// Siły aero liczy z istniejących metod plantu (bez zmiany Step).
+// Siły aerodynamiczne liczy metodami rocket.Rocket, bez wpływu na stan symulacji.
 func Snapshot(r *rocket.Rocket, t float64, phase Phase, catching, caught, crashed bool, catchProgress float64) StateMsg {
 	fd := r.DragForce()
 	fl := r.LiftForce()

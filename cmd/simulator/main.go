@@ -1,4 +1,4 @@
-// Program simulator odpala lot w terminalu bez UI: kaskada catch
+// Program simulator uruchamia lot w terminalu bez UI: kaskada catch
 // (wysokość → boczny → postawa) i log telemetrii co 0.5 s.
 //
 //	go run ./cmd/simulator
@@ -26,7 +26,7 @@ func main() {
 	for t < maxT {
 		r.Throttle = control.AltitudeThrottle(
 			r.Pos.Y, r.Vel.Y, rocket.TowerHeight,
-			r.Mass(), r.MaxThrust, r.Angle, dt,
+			r.Mass(), r.MaxThrust, r.Angle,
 			control.DefaultAltitudeConfig,
 		)
 		desiredVx := control.LateralDesiredVx(r.Pos.X, control.DefaultLateralConfig)
