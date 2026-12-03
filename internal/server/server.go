@@ -3,6 +3,7 @@ package server
 import (
 	"log"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -12,11 +13,17 @@ import (
 var upgrader = websocket.Upgrader{}
 
 // clientMsg to wiadomość sterująca od klienta UI.
-// Typy: "start" | "pause" | "reset" | "set_params" | "reset_params".
+// Typy: "start" | "pause" | "reset" | "set_params" | "reset_params" | "run_batch".
 type clientMsg struct {
 	Type     string         `json:"type"`
 	Params   *SessionConfig `json:"params,omitempty"`   // wymagane przy set_params
 	ResetSim bool           `json:"resetSim,omitempty"` // po set_params/reset_params: Reset() lotu
+}
+
+// recordingMsg to odpowiedź na run_batch: pełny przebieg do scrubbera i odtwarzania w UI.
+type recordingMsg struct {
+	Type    string     `json:"type"` // "recording"
+	Samples []StateMsg `json:"samples"`
 }
 
 // handleWS obsługuje jedno połączenie WebSocket: komendy od klienta
@@ -29,6 +36,13 @@ func handleWS(s *Session) http.HandlerFunc {
 			return
 		}
 		defer conn.Close()
+
+		var writeMu sync.Mutex
+		writeJSON := func(v any) error {
+			writeMu.Lock()
+			defer writeMu.Unlock()
+			return conn.WriteJSON(v)
+		}
 
 		done := make(chan struct{})
 		go func() {
@@ -46,6 +60,15 @@ func handleWS(s *Session) http.HandlerFunc {
 					s.Pause()
 				case "reset":
 					s.Reset()
+				case "run_batch":
+					// Liczy cały lot poza czasem rzeczywistym; writeMu chroni przed
+					// równoległym WriteJSON z pętli telemetrii 60 Hz.
+					s.Pause()
+					samples := s.SimulateBatch(0, 0, 0)
+					if err := writeJSON(recordingMsg{Type: "recording", Samples: samples}); err != nil {
+						log.Println("ws write recording:", err)
+						return
+					}
 				case "set_params":
 					if msg.Params == nil {
 						log.Println("ws set_params: brak payload params")
@@ -73,7 +96,7 @@ func handleWS(s *Session) http.HandlerFunc {
 			case <-done:
 				return
 			case <-ticker.C:
-				if err := conn.WriteJSON(s.State()); err != nil {
+				if err := writeJSON(s.State()); err != nil {
 					log.Println("ws write:", err)
 					return
 				}

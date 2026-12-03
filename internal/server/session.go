@@ -1,6 +1,7 @@
 // Package server łączy model rakiety (rocket), wiatr i regulatory w jedną sesję
 // symulacji: fazy freefall → flip → catch, walidację konfiguracji,
-// telemetrię oraz serwer HTTP/WebSocket dla UI.
+// telemetrię, natychmiastowe przeliczenie lotu (SimulateBatch) oraz
+// serwer HTTP/WebSocket dla UI.
 //
 // Źródło prawdy parametrów domyślnych: DefaultSessionConfig.
 // Przegląd faz: docs/control/README.md.
@@ -332,7 +333,13 @@ func (s *Session) ResetConfig() {
 func (s *Session) Tick(dt float64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.tickUnlocked(dt)
+}
 
+// tickUnlocked wykonuje jeden krok jak Tick, ale bez własnego Lock.
+// Używane przez Tick oraz SimulateBatch (ten drugi trzyma mutex przez cały lot).
+// Wywołujący musi trzymać s.mu.
+func (s *Session) tickUnlocked(dt float64) {
 	if !s.running || s.caught {
 		return
 	}
@@ -371,6 +378,53 @@ func (s *Session) Tick(dt float64) {
 		s.catching = false
 		s.hold = 0
 	}
+}
+
+// stateUnlocked buduje StateMsg bez własnego Lock. Wywołujący musi trzymać s.mu.
+func (s *Session) stateUnlocked() StateMsg {
+	return Snapshot(s.r, s.t, s.phase, s.catching, s.caught, s.crashed, s.catchProgressUnlocked())
+}
+
+const (
+	defaultBatchSimDt    = 0.005 // jak Session.Run — krok fizyki
+	defaultBatchSampleDt = 1.0 / 60
+	defaultBatchMaxT     = 120.0 // s; chroni WS przed nieskończonym lotem
+)
+
+// SimulateBatch resetuje sesję i liczy cały lot poza czasem rzeczywistym.
+// Zwraca próbki telemetrii co sampleDt aż do caught/crashed albo maxT.
+// Mutex jest trzymany przez cały przebieg, więc równoległa pętla Run nie wstawia Ticków.
+func (s *Session) SimulateBatch(simDt, sampleDt, maxT float64) []StateMsg {
+	if simDt <= 0 {
+		simDt = defaultBatchSimDt
+	}
+	if sampleDt <= 0 {
+		sampleDt = defaultBatchSampleDt
+	}
+	if maxT <= 0 {
+		maxT = defaultBatchMaxT
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.resetUnlocked()
+	s.running = true
+
+	capHint := int(maxT/sampleDt) + 8
+	out := make([]StateMsg, 0, capHint)
+	out = append(out, s.stateUnlocked())
+	nextSample := sampleDt
+
+	for s.running && s.t < maxT {
+		s.tickUnlocked(simDt)
+		if s.t+1e-12 >= nextSample || !s.running || s.t >= maxT {
+			out = append(out, s.stateUnlocked())
+			nextSample = s.t + sampleDt
+		}
+	}
+	s.running = false
+	return out
 }
 
 // controlFreeFall wyłącza silniki i przełącza na flip po zejściu

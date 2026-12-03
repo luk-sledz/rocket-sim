@@ -685,3 +685,30 @@ func TestResetRestoresPhase(t *testing.T) {
 		t.Fatalf("IC.Angle=0.2: phase=%s, oczekiwane catch", s.phase)
 	}
 }
+
+// TestSimulateBatchEndsWithCatch sprawdza, że batch zwraca rosnący czas i kończy się chwytem.
+func TestSimulateBatchEndsWithCatch(t *testing.T) {
+	s := newBellyFlopSession(t, wind.DefaultConfig)
+	samples := s.SimulateBatch(0.005, 1.0/60, 120)
+	if len(samples) < 10 {
+		t.Fatalf("za mało próbek: %d", len(samples))
+	}
+	if samples[0].T != 0 {
+		t.Fatalf("pierwsza próbka t=%v", samples[0].T)
+	}
+	for i := 1; i < len(samples); i++ {
+		if samples[i].T+1e-9 < samples[i-1].T {
+			t.Fatalf("czas maleje przy i=%d: %v → %v", i, samples[i-1].T, samples[i].T)
+		}
+	}
+	last := samples[len(samples)-1]
+	if !last.Caught {
+		t.Fatalf("oczekiwany caught na końcu: crashed=%v t=%.2f", last.Crashed, last.T)
+	}
+	s.mu.Lock()
+	running := s.running
+	s.mu.Unlock()
+	if running {
+		t.Fatal("po SimulateBatch sesja powinna być zapauzowana")
+	}
+}

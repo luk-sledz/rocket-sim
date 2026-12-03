@@ -11,7 +11,7 @@ Backend w Go liczy dynamikę, aerodynamikę i kaskadę regulatorów; przeglądar
 - **Fizyka 2D** — ciąg z TVC (gimbal), zużycie paliwa, opór i siła nośna zależne od kąta ataku, deterministyczny wiatr boczny
 - **Sterowanie** — fazy `freefall → flip → catch`, kaskada wysokości / ruchu bocznego / postawy (P, PI z anti-windupem, PD z gain schedulingiem)
 - **Soft catch** — okna Approach → Lock, zamykanie ramion w czasie, kryteria chwytu i detekcja kolizji z wieżą / ziemią
-- **Interaktywne UI** — wizualizacja 3D, wykresy, suwaki nastaw zsynchronizowane z walidacją po stronie serwera
+- **Interaktywne UI** — wizualizacja 3D, wykresy, suwaki nastaw; tryb na żywo albo natychmiastowe przeliczenie lotu ze scrubberem i odtwarzaniem (0.5–4×)
 - **Testy i strojenie** — regresja unit/integracyjna oraz przeszukiwanie nastaw (`-tags tune`) na zestawie scenariuszy z wiatrem
 
 ## Wymagania

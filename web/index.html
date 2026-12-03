@@ -254,6 +254,96 @@
       margin-left: auto;
     }
 
+    /* Tryb odtworzenia: live vs batch + scrubber / Start. */
+    .replay-mode {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .replay-mode-row {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .replay-mode label {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      cursor: pointer;
+      font-size: 12px;
+      color: var(--panel-text);
+    }
+
+    .replay-mode input[type="radio"],
+    .replay-mode input[type="checkbox"] {
+      accent-color: var(--accent);
+    }
+
+    .replay-controls {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-top: 4px;
+    }
+
+    .replay-controls[hidden] {
+      display: none !important;
+    }
+
+    .replay-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .replay-actions button {
+      font: 12px sans-serif;
+      padding: 5px 10px;
+      cursor: pointer;
+    }
+
+    .replay-speed-row {
+      margin-bottom: 0;
+    }
+
+    .replay-scrub {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      width: 100%;
+    }
+
+    .replay-scrub > input[type="range"] {
+      width: 100%;
+      margin: 0;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+
+    .replay-scrub-meta {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      font: 11px ui-monospace, monospace;
+      color: var(--panel-muted);
+    }
+
+    .replay-scrub-scale {
+      display: flex;
+      justify-content: space-between;
+      font: 10px ui-monospace, monospace;
+      color: var(--panel-muted);
+      opacity: 0.85;
+      min-height: 1em;
+    }
+
+    .replay-scrub-scale span {
+      flex: 0 0 auto;
+    }
+
     /* Zamykane bloki Regulatory / Warunki początkowe wewnątrz Konfiguracji. */
     details.param-fold {
       margin-bottom: 8px;
@@ -436,6 +526,37 @@
   <aside id="panel">
     <div class="panel-header">Rocket-Sim</div>
     <div id="panel-body">
+      <details class="section" id="sec-replay" open>
+        <summary>Odtwarzanie</summary>
+        <div class="section-body">
+          <p class="hint">Na żywo jak dotychczas, albo natychmiastowy lot z przewijaniem czasu i odtwarzaniem ruchu rakiety.</p>
+          <div class="replay-mode" id="replay-mode">
+            <div class="replay-mode-row">
+              <label><input type="radio" name="sim-mode" value="live" checked> Podgląd lotu na żywo</label>
+              <label><input type="radio" name="sim-mode" value="batch"> Natychmiastowa symulacja</label>
+            </div>
+            <div class="replay-controls" id="replay-controls" hidden>
+              <div class="replay-actions">
+                <button type="button" id="btn-replay-play" disabled>Start</button>
+              </div>
+              <div class="param-row replay-speed-row">
+                <label for="replay-speed">Prędkość odtwarzania [×]</label>
+                <input type="range" id="replay-speed" min="0.5" max="4" step="0.1" value="1" disabled>
+                <input type="number" id="replay-speed-num" min="0.5" max="4" step="0.1" value="1" disabled>
+              </div>
+              <div class="replay-scrub">
+                <input type="range" id="replay-scrubber" min="0" max="0" step="0.01" value="0" disabled>
+                <div class="replay-scrub-scale" id="replay-scale"></div>
+                <div class="replay-scrub-meta">
+                  <span id="replay-time-label">t = —</span>
+                  <span id="replay-status-label"></span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </details>
+
       <details class="section" id="sec-params" open>
         <summary>Konfiguracja</summary>
         <div class="section-body">
@@ -478,7 +599,7 @@
     <button id="btn-pause">Pauza</button>
     <button id="btn-reset">Reset</button>
   </div>
-  <script type="module" src="app.js?v=42"></script>
+  <script type="module" src="app.js?v=46"></script>
 </body>
 
 </html>

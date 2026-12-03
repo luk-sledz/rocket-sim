@@ -691,28 +691,55 @@ const CHART_KEYS = [
   "fd", "fl", "cd", "cl", "windX",
 ];
 
-// chartStore: próbki z WS; przy spadku t (Reset/Start po końcu) czyścimy bufor.
-// Nie dokładamy punktów gdy t stoi (pauza) — inaczej degeneruje oś czasu.
+// chartStore: ring buffer z telemetrii WS (live) albo pełne nagranie z run_batch.
+// Przy spadku t (Reset / Start po końcu lotu) czyścimy historię.
+// fullFlight: nie ucinamy CHART_WINDOW — wykresy pokazują cały policzony przebieg.
 const chartStore = {
   samples: [],
   lastT: null,
-  push(s) {
-    if (this.lastT !== null && s.t + 1e-6 < this.lastT) this.clear();
-    if (this.lastT !== null && Math.abs(s.t - this.lastT) < 1e-9) return;
-    this.lastT = s.t;
+  fullFlight: false,
+  // rowFromState mapuje StateMsg → wiersz wykresu (kąty w stopniach).
+  rowFromState(s) {
     const row = {};
     for (const k of CHART_KEYS) {
       const v = s[k];
       row[k] = typeof v === "number" && Number.isFinite(v) ? (DEG_KEYS.has(k) ? v * RAD2DEG : v) : 0;
     }
-    this.samples.push(row);
+    return row;
+  },
+  push(s) {
+    if (this.fullFlight) return; // batch: buforem steruje replaceAll, nie live push
+    if (this.lastT !== null && s.t + 1e-6 < this.lastT) this.clear();
+    if (this.lastT !== null && Math.abs(s.t - this.lastT) < 1e-9) return;
+    this.lastT = s.t;
+    this.samples.push(this.rowFromState(s));
     const tMin = s.t - CHART_WINDOW;
     while (this.samples.length && this.samples[0].t < tMin) this.samples.shift();
+  },
+  // replaceAll ładuje całe nagranie batch; wykresy rysujemy raz, playhead ich nie miesza.
+  replaceAll(states) {
+    this.fullFlight = true;
+    this.samples = states.map((s) => this.rowFromState(s));
+    this.lastT = this.samples.length ? this.samples[this.samples.length - 1].t : null;
   },
   clear() {
     this.samples = [];
     this.lastT = null;
+    this.fullFlight = false;
   },
+};
+
+// replay: stan trybu natychmiastowego. Nagranie z serwera; Start/scrubber
+// ustawiają latest (scena + HUD). Wykresy zostają z fullFlight.
+const replay = {
+  mode: "live", // "live" | "batch"
+  samples: [],
+  t: 0,
+  tEnd: 0,
+  playing: false,
+  speed: 1,
+  pending: false,
+  scrubbing: false,
 };
 
 const CHART_COLORS = ["#5b9fd4", "#e0a35b", "#7dcd7a", "#d67b9a"];
@@ -1565,6 +1592,16 @@ function animate() {
   const dt = Math.min((now - lastT) / 1000, 0.05);
   lastT = now;
 
+  // Batch: playhead tylko do sceny/HUD — wykresy już mają pełne nagranie.
+  if (replay.mode === "batch" && replay.playing && replay.samples.length) {
+    replay.t = Math.min(replay.t + dt * replay.speed, replay.tEnd);
+    applyReplayFrame(replay.t, true);
+    if (replay.t >= replay.tEnd - 1e-9) {
+      replay.playing = false;
+      syncReplayUi();
+    }
+  }
+
   if (latest) {
     // Rising edge crashed → VFX; spadek / reset → sprzątanie.
     if (latest.crashed && !wasCrashed) {
@@ -1598,7 +1635,13 @@ function animate() {
   if (boomActive) needsRender = true;
   {
     const armTarget = latest?.caught ? 1 : (Number(latest?.catchProgress) || 0);
-    updateArms(dt, armTarget);
+    if (replay.mode === "batch") {
+      // Scrub/Start: ramiona z próbki od razu (bez łagodnego otwierania ~1.5 s).
+      armK = THREE.MathUtils.clamp(armTarget, 0, 1);
+      updateArms(0, armK);
+    } else {
+      updateArms(dt, armTarget);
+    }
   }
 
   controls.update();
@@ -1887,6 +1930,226 @@ windRoot.appendChild(windActions);
 
 syncWindUi();
 
+// ---------- Odtwarzanie: live vs batch (scrubber / Start) ----------
+// Live: telemetria 60 Hz jak wcześniej. Batch: run_batch → nagranie;
+// scrubber i Start tylko przesuwają playhead (scena + HUD), bez przebudowy wykresów.
+const replayControls = document.getElementById("replay-controls");
+const btnReplayPlay = document.getElementById("btn-replay-play");
+const replaySpeedEl = document.getElementById("replay-speed");
+const replaySpeedNum = document.getElementById("replay-speed-num");
+const replayScrubber = document.getElementById("replay-scrubber");
+const replayTimeLabel = document.getElementById("replay-time-label");
+const replayStatusLabel = document.getElementById("replay-status-label");
+const replayScaleEl = document.getElementById("replay-scale");
+const btnStart = document.getElementById("btn-start");
+const btnPause = document.getElementById("btn-pause");
+const btnReset = document.getElementById("btn-reset");
+
+// sampleAtTime zwraca najbliższą próbkę o czasie ≤ t (nagranie rosnące po t).
+function sampleAtTime(samples, t) {
+  if (!samples.length) return null;
+  let lo = 0;
+  let hi = samples.length - 1;
+  if (t <= samples[0].t) return samples[0];
+  if (t >= samples[hi].t) return samples[hi];
+  while (lo < hi - 1) {
+    const mid = (lo + hi) >> 1;
+    if (samples[mid].t <= t) lo = mid;
+    else hi = mid;
+  }
+  return samples[lo];
+}
+
+function formatReplayTime(t) {
+  if (!Number.isFinite(t)) return "—";
+  return t < 10 ? t.toFixed(2) : t.toFixed(1);
+}
+
+// updateReplayScale: podziałka pod scrubberem z niceTicks + koniec lotu.
+function updateReplayScale(tEnd) {
+  replayScaleEl.textContent = "";
+  if (!(tEnd > 0)) return;
+  const ticks = niceTicks(0, tEnd, 4).filter((tv) => tv >= -1e-9 && tv <= tEnd + 1e-6);
+  const seen = new Set();
+  for (const tv of [0, ...ticks, tEnd]) {
+    const key = formatReplayTime(tv);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const span = document.createElement("span");
+    span.textContent = `${key}s`;
+    replayScaleEl.appendChild(span);
+  }
+}
+
+// syncReplayUi przełącza widoczność kontrolek batch i etykiety t / wynik lotu.
+function syncReplayUi() {
+  const batch = replay.mode === "batch";
+  replayControls.hidden = !batch;
+  btnStart.disabled = batch;
+  btnPause.disabled = batch;
+  btnStart.title = batch ? "W trybie natychmiastowym użyj Start powyżej" : "";
+  btnPause.title = batch ? "W trybie natychmiastowym użyj Start / Pauza powyżej" : "";
+
+  const has = replay.samples.length > 0;
+  const busy = replay.pending;
+  btnReplayPlay.disabled = !has || busy;
+  replaySpeedEl.disabled = busy;
+  replaySpeedNum.disabled = busy;
+  replayScrubber.disabled = !has || busy;
+  btnReplayPlay.textContent = replay.playing ? "Pauza" : "Start";
+
+  replayScrubber.min = "0";
+  replayScrubber.max = String(replay.tEnd || 0);
+  replayScrubber.step = "0.01";
+  if (!replay.scrubbing) {
+    replayScrubber.value = String(replay.t);
+  }
+
+  if (replay.pending) {
+    replayTimeLabel.textContent = "t = …";
+    replayStatusLabel.textContent = "liczenie…";
+  } else if (!has) {
+    replayTimeLabel.textContent = "t = —";
+    replayStatusLabel.textContent = "brak nagrania";
+    updateReplayScale(0);
+  } else {
+    replayTimeLabel.textContent = `t = ${formatReplayTime(replay.t)} / ${formatReplayTime(replay.tEnd)} s`;
+    const last = replay.samples[replay.samples.length - 1];
+    replayStatusLabel.textContent = last.caught ? "chwyt" : (last.crashed ? "crash" : "");
+    updateReplayScale(replay.tEnd);
+  }
+}
+
+// applyReplayFrame ustawia latest ze próbki w czasie t (scena + HUD).
+function applyReplayFrame(t, updateScrub) {
+  const s = sampleAtTime(replay.samples, t);
+  if (!s) return;
+  replay.t = Math.max(0, Math.min(t, replay.tEnd));
+  latest = s;
+  updateHud(s);
+  needsRender = true;
+  if (updateScrub) {
+    replayScrubber.value = String(replay.t);
+    replayTimeLabel.textContent = `t = ${formatReplayTime(replay.t)} / ${formatReplayTime(replay.tEnd)} s`;
+  }
+}
+
+function clearRecording() {
+  replay.samples = [];
+  replay.t = 0;
+  replay.tEnd = 0;
+  replay.playing = false;
+  replay.pending = false;
+  replay.scrubbing = false;
+}
+
+// applyRecording ładuje odpowiedź run_batch: wykresy pełne, playhead na t = 0.
+function applyRecording(samples) {
+  const list = Array.isArray(samples) ? samples : [];
+  replay.samples = list;
+  replay.tEnd = list.length ? Number(list[list.length - 1].t) || 0 : 0;
+  replay.t = 0;
+  replay.playing = false;
+  replay.pending = false;
+  replay.scrubbing = false;
+  clearExplosion();
+  wasCrashed = false;
+  chartStore.replaceAll(list);
+  chartsDirty = true;
+  drawCharts();
+  applyReplayFrame(0, true);
+  syncReplayUi();
+}
+
+// requestBatch: pauza live + run_batch; nagranie wraca osobną wiadomością WS.
+function requestBatch() {
+  if (replay.mode !== "batch") return;
+  replay.playing = false;
+  replay.pending = true;
+  syncReplayUi();
+  send("pause");
+  sendMsg({ type: "run_batch" });
+}
+
+// setSimMode przełącza live ↔ batch; wejście w batch od razu liczy nagranie.
+function setSimMode(mode) {
+  if (mode !== "live" && mode !== "batch") return;
+  if (replay.mode === mode) return;
+  replay.mode = mode;
+  replay.playing = false;
+  clearExplosion();
+  wasCrashed = false;
+  if (mode === "live") {
+    clearRecording();
+    chartStore.clear();
+    drawCharts();
+    send("pause");
+    send("reset");
+    replayStatusLabel.textContent = "";
+  } else {
+    clearRecording();
+    chartStore.clear();
+    drawCharts();
+    send("pause");
+    latest = null;
+    syncReplayUi();
+    requestBatch();
+    return;
+  }
+  syncReplayUi();
+}
+
+for (const el of document.querySelectorAll('input[name="sim-mode"]')) {
+  el.addEventListener("change", () => {
+    if (el.checked) setSimMode(el.value);
+  });
+}
+
+btnReplayPlay.onclick = () => {
+  if (!replay.samples.length) return;
+  if (replay.playing) {
+    replay.playing = false;
+  } else {
+    if (replay.t >= replay.tEnd - 1e-9) applyReplayFrame(0, true);
+    replay.playing = true;
+  }
+  syncReplayUi();
+};
+
+// applyReplaySpeed jak suwaki regulatorów: clamp + sync range/number.
+function applyReplaySpeed(raw) {
+  let v = Number(raw);
+  if (!Number.isFinite(v)) v = 1;
+  v = Math.min(4, Math.max(0.5, v));
+  v = Math.round(v * 10) / 10; // krok 0.1 — spójność suwaka i pola liczbowego
+  replay.speed = v;
+  replaySpeedEl.value = String(v);
+  replaySpeedNum.value = String(v);
+}
+replaySpeedEl.addEventListener("input", () => applyReplaySpeed(replaySpeedEl.value));
+replaySpeedNum.addEventListener("change", () => applyReplaySpeed(replaySpeedNum.value));
+
+replayScrubber.addEventListener("pointerdown", () => {
+  replay.scrubbing = true;
+  replay.playing = false;
+  syncReplayUi();
+});
+replayScrubber.addEventListener("input", () => {
+  const t = Number(replayScrubber.value);
+  applyReplayFrame(Number.isFinite(t) ? t : 0, false);
+  replayTimeLabel.textContent = `t = ${formatReplayTime(replay.t)} / ${formatReplayTime(replay.tEnd)} s`;
+});
+replayScrubber.addEventListener("pointerup", () => {
+  replay.scrubbing = false;
+  syncReplayUi();
+});
+replayScrubber.addEventListener("change", () => {
+  replay.scrubbing = false;
+  syncReplayUi();
+});
+
+syncReplayUi();
+
 // ---------- WebSocket ----------
 // ws:// lub wss:// zależnie od tego, czy strona jest po http czy https
 const proto = location.protocol === "https:" ? "wss" : "ws";
@@ -1896,13 +2159,21 @@ ws.onopen = () => {
   liveBar.textContent = "Połączono z serwerem";
 };
 
-// Serwer wysyła stan 60×/s także w pauzie; identyczną wiadomość (ten sam JSON)
-// pomijamy, żeby nie przerysowywać HUD, wykresów i sceny bez potrzeby.
+// Serwer wysyła stan 60×/s także w pauzie; identyczny JSON pomijamy (bez zbędnego redraw).
+// Batch: live State ignorujemy — playhead bierze próbki z nagrania.
+// Spóźnione recording po powrocie do live też odrzucamy (wyścig przy szybkiej zmianie trybu).
 let lastRaw = "";
 ws.onmessage = (e) => {
   if (e.data === lastRaw) return;
   lastRaw = e.data;
-  latest = JSON.parse(e.data);
+  const msg = JSON.parse(e.data);
+  if (msg && msg.type === "recording") {
+    if (replay.mode !== "batch") return;
+    applyRecording(msg.samples || []);
+    return;
+  }
+  if (replay.mode === "batch") return;
+  latest = msg;
   updateHud(latest);
   chartStore.push(latest);
   chartsDirty = true;
@@ -1926,16 +2197,20 @@ function send(type) {
 
 // applyParams: set_params + resetSim (IC i wiatr wchodzą od razu).
 // Wysyła cały uiState.params — Konfiguracja i Wiatr dzielą jeden stan sesji.
+// W trybie batch po zapisie od razu przeliczamy nagranie.
 function applyParams() {
   clearExplosion();
   wasCrashed = false;
-  chartStore.clear();
-  drawCharts();
+  if (replay.mode === "live") {
+    chartStore.clear();
+    drawCharts();
+  }
   sendMsg({
     type: "set_params",
     params: cloneParams(uiState.params),
     resetSim: true,
   });
+  if (replay.mode === "batch") requestBatch();
 }
 
 btnApply.onclick = applyParams;
@@ -1954,16 +2229,31 @@ btnDefaults.onclick = () => {
   syncParamInputs();
   clearExplosion();
   wasCrashed = false;
-  chartStore.clear();
-  drawCharts();
+  if (replay.mode === "live") {
+    chartStore.clear();
+    drawCharts();
+  }
   sendMsg({ type: "reset_params", resetSim: true });
+  if (replay.mode === "batch") requestBatch();
 };
 
-document.getElementById("btn-start").onclick = () => send("start");
-document.getElementById("btn-pause").onclick = () => send("pause");
-document.getElementById("btn-reset").onclick = () => {
+btnStart.onclick = () => {
+  if (replay.mode === "batch") return;
+  send("start");
+};
+btnPause.onclick = () => {
+  if (replay.mode === "batch") return;
+  send("pause");
+};
+btnReset.onclick = () => {
   clearExplosion();
   wasCrashed = false;
+  if (replay.mode === "batch") {
+    replay.playing = false;
+    if (replay.samples.length) applyReplayFrame(0, true);
+    syncReplayUi();
+    return;
+  }
   chartStore.clear();
   drawCharts();
   send("reset");
