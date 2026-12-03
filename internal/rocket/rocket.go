@@ -13,8 +13,9 @@ import (
 // Domyślne parametry (Starship przy lądowaniu, ~3 Raptory).
 const (
 	// Stałe środowiskowe
-	G          = 9.81  // m/s² — przyspieszenie ziemskie
-	AirDensity = 1.225 // kg/m³ — ρ powietrza na poziomie morza (stałe)
+	G                  = 9.81  // m/s² — przyspieszenie ziemskie
+	AirDensitySeaLevel = 1.225 // kg/m³ — ρ₀ przy Y = 0
+	AirDensityScaleH   = 8500  // m — H w ρ = ρ₀·e^(−h/H) (~troposfera ISA)
 
 	// Rakieta — masa, napęd i sterowanie
 	DefaultDryMass        = 1.2e5     // kg (~120 t)
@@ -189,14 +190,27 @@ func (r *Rocket) LiftCoeff() float64 {
 	return 0.5 * (r.DragCd90 - r.DragCd) * math.Sin(2*alpha)
 }
 
-// DragForce zwraca siłę oporu [N]: Fd = −q·Cd·S·û_vel.
+// AirDensityAt zwraca ρ(h) [kg/m³]; h ≤ 0 → ρ₀. Model: docs/physics/aero.md.
+func AirDensityAt(h float64) float64 {
+	if h <= 0 {
+		return AirDensitySeaLevel
+	}
+	return AirDensitySeaLevel * math.Exp(-h/AirDensityScaleH)
+}
+
+// AirDensity zwraca ρ w Pos.Y.
+func (r *Rocket) AirDensity() float64 {
+	return AirDensityAt(r.Pos.Y)
+}
+
+// DragForce zwraca siłę oporu [N]: Fd = −q·Cd·S·û_vel (q = ½·ρ(h)·|v_rel|²).
 func (r *Rocket) DragForce() vec.Vec2 {
 	v := r.AirVel()
 	speed := v.Len()
 	if speed == 0 {
 		return vec.Vec2{}
 	}
-	q := 0.5 * AirDensity * speed * speed
+	q := 0.5 * r.AirDensity() * speed * speed
 	ux := v.X / speed
 	uy := v.Y / speed
 	fd := -q * r.DragCoeff() * r.DragArea
@@ -210,7 +224,7 @@ func (r *Rocket) LiftForce() vec.Vec2 {
 	if speed == 0 {
 		return vec.Vec2{}
 	}
-	q := 0.5 * AirDensity * speed * speed
+	q := 0.5 * r.AirDensity() * speed * speed
 	ux := v.X / speed
 	uy := v.Y / speed
 	fl := q * r.LiftCoeff() * r.DragArea

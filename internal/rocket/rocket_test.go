@@ -230,6 +230,37 @@ func TestAeroWindPushesSideways(t *testing.T) {
 	}
 }
 
+// TestAirDensityAtProfile: ρ(0)=ρ₀, ρ(H)=ρ₀/e, h≤0 → ρ₀.
+func TestAirDensityAtProfile(t *testing.T) {
+	if got := AirDensityAt(0); math.Abs(got-AirDensitySeaLevel) > 1e-12 {
+		t.Fatalf("ρ(0)=%v, oczekiwane %v", got, AirDensitySeaLevel)
+	}
+	wantH := AirDensitySeaLevel / math.E
+	if got := AirDensityAt(AirDensityScaleH); math.Abs(got-wantH) > 1e-9 {
+		t.Fatalf("ρ(H)=%v, oczekiwane %v", got, wantH)
+	}
+	if got := AirDensityAt(-10); got != AirDensitySeaLevel {
+		t.Fatalf("ρ(h<0)=%v, oczekiwane ρ₀=%v", got, AirDensitySeaLevel)
+	}
+}
+
+// TestAeroForceScalesWithDensity: ta sama |v_rel|, |F| ~ ρ(h).
+func TestAeroForceScalesWithDensity(t *testing.T) {
+	const speed = 80.0
+	low := NewStarship(vec.Vec2{Y: 0}, vec.Vec2{Y: -speed})
+	high := NewStarship(vec.Vec2{Y: AirDensityScaleH}, vec.Vec2{Y: -speed})
+	fLow := low.AeroForce().Len()
+	fHigh := high.AeroForce().Len()
+	if fLow <= 0 || fHigh <= 0 {
+		t.Fatalf("oczekiwane |F|>0; low=%v high=%v", fLow, fHigh)
+	}
+	ratio := fHigh / fLow
+	want := 1 / math.E
+	if math.Abs(ratio-want) > 1e-9 {
+		t.Fatalf("|F|(H)/|F|(0)=%v, oczekiwane 1/e=%v", ratio, want)
+	}
+}
+
 // TestStepNoFuelZerosThrottle: bez paliwa Step zeruje Throttle (UI nie pokazuje płomienia).
 func TestStepNoFuelZerosThrottle(t *testing.T) {
 	r := NewStarship(vec.Vec2{Y: 100}, vec.Vec2{})

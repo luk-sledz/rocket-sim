@@ -49,8 +49,8 @@ Dla $h\le 0$ wiatr wynosi 0 (unika NaN z potęgi ujemnej liczby). Przykład dla 
 
 ## Uproszczenia
 
-- Jeden wektor $\mathbf{W}$ dla całej rakiety, liczony na wysokości COM. Wiatr na dziobie i rufie różni się (w `shear` przy wieży o ok. 7% między końcami kadłuba, ok. 1% przy 1000 m), ale uwzględnienie tego wymaga momentu aerodynamicznego (COP ≠ COM), który jest poza zakresem — patrz [`aero.md`](aero.md).
-- Stałe $\rho$; bez składowej pionowej wiatru i bez turbulencji losowej.
+- Jeden wektor $\mathbf{W}$ w COM (bez gradientu wzdłuż kadłuba); tylko składowa $W_x$, bez turbulencji losowej.
+- Gęstość $\rho(h)$ należy do aerodynamiki ([`aero.md`](aero.md)), nie do pakietu wiatru.
 - Uchyb ustalony $X$ przy stałym wietrze usuwa człon całkujący pętli prędkości bocznej ([`../control/lateral.md`](../control/lateral.md)). Granicą kompensacji jest `MaxTilt`: gdy wymagany kąt równowagi go przekracza, całka nie zwiększa autorytetu.
 
 ## Mapowanie na kod

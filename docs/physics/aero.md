@@ -2,17 +2,17 @@
 
 Dokument opisuje model siły aerodynamicznej zaimplementowany w [`internal/rocket`](../../internal/rocket/rocket.go) oraz pochodzenie współczynników użytych w kodzie. Bibliografia: [`docs/refs/README.md`](../refs/README.md).
 
-**Implementacja:** `AirVel`, `AttackAngle`, `DragCoeff`, `LiftCoeff`, `DragForce`, `LiftForce`, `AeroForce` w [`rocket.go`](../../internal/rocket/rocket.go). Integrator dodaje `AeroForce` w środku masy wewnątrz `Step` (bez momentu aerodynamicznego).
+**Implementacja:** `AirDensityAt`, `AirDensity`, `AirVel`, `AttackAngle`, `DragCoeff`, `LiftCoeff`, `DragForce`, `LiftForce`, `AeroForce` w [`rocket.go`](../../internal/rocket/rocket.go). Integrator dodaje `AeroForce` w środku masy wewnątrz `Step` (bez momentu aerodynamicznego).
 
 ## Zakres
 
 | Uwzględnione | Poza zakresem |
 |--------------|---------------|
-| Opór i siła nośna w osiach wiatru ($C_d(\alpha)$, $C_l(\alpha)$) | $\rho(h)$, tabele Mach / Re |
-| Wiatr boczny przez prędkość względną $\mathbf{v}_{\mathrm{rel}}=\mathbf{v}-\mathbf{W}$ (model wiatru: [`wind.md`](wind.md)) | Wiatr pionowy, turbulencja losowa |
+| Opór i siła nośna w osiach wiatru ($C_d(\alpha)$, $C_l(\alpha)$) | Tabele Mach / Re |
+| Gęstość $\rho(h)$ (eksponencjalna, na wysokości COM) | Gradient $\rho$ wzdłuż kadłuba |
+| Wiatr boczny przez $\mathbf{v}_{\mathrm{rel}}=\mathbf{v}-\mathbf{W}$ ([`wind.md`](wind.md)) | Wiatr pionowy, turbulencja losowa |
 | $C_d$ z $\alpha$ nieznakowanym (`acos`); $C_l$ z $\alpha$ znakowanym (`atan2`) | Moment względem środka ciśnienia |
-| Stała powierzchnia odniesienia $S_{\mathrm{ref}}$ | Klapy aerodynamiczne |
-| Stała gęstość na poziomie morza | Osie ciała ($C_N$, $C_A$) zamiast osi wiatru |
+| Stała powierzchnia odniesienia $S_{\mathrm{ref}}$ | Klapy aerodynamiczne; osie ciała ($C_N$, $C_A$) |
 
 Logika postawy i ciągu znajduje się w `internal/control` i nie zawiera osobnych członów kompensujących aero.
 
@@ -29,10 +29,22 @@ Logika postawy i ciągu znajduje się w `internal/control` i nie zawiera osobnyc
 | $\alpha_d$ | Kąt ataku nieznakowany, $\alpha_d\in[0,\pi]$ — używany w $C_d$ |
 | $\alpha_l$ | Kąt ataku znakowany, $\alpha_l\in(-\pi,\pi]$ — używany w $C_l$ |
 | $S_{\mathrm{ref}}$ | `DragArea` (przekrój spodu / bazy) |
+| $h$ | Wysokość geometryczna COM: `Pos.Y` [m]; $Y=0$ = grunt |
+| $\rho(h)$ | Gęstość powietrza w COM |
 
 Przy $|\mathbf{v}_{\mathrm{rel}}|=0$ przyjmuje się $\alpha_d:=\alpha_l:=0$ oraz $\mathbf{F}_{\mathrm{aero}}=\mathbf{0}$ (np. rakieta niesiona z wiatrem, $\mathbf{v}=\mathbf{W}$). Bez wiatru $\mathbf{v}_{\mathrm{rel}}=\mathbf{v}$.
 
 ## Równania
+
+### Gęstość powietrza
+
+$$
+\rho(h)=\rho_0\exp(-h/H)
+\quad\text{dla }h>0,\qquad
+\rho(h)=\rho_0\quad\text{dla }h\le 0,
+$$
+
+gdzie $\rho_0=$ `AirDensitySeaLevel`, $H=$ `AirDensityScaleH`, $h=$ `Pos.Y`. Liczy `AirDensityAt(h)` / `Rocket.AirDensity()`.
 
 ### Kąt ataku (opór)
 
@@ -91,7 +103,7 @@ Przykład (spadek w dół, $\hat{u}_{\mathrm{vel}}=(0,-1)$, $\hat{u}_{\perp}=(+1
 ### Siła aerodynamiczna
 
 $$
-q = \tfrac12\rho\,|\mathbf{v}_{\mathrm{rel}}|^{2},
+q = \tfrac12\rho(h)\,|\mathbf{v}_{\mathrm{rel}}|^{2},
 $$
 
 $$
@@ -114,7 +126,8 @@ $$
 
 | Stała / pole | Wartość | Uzasadnienie |
 |--------------|---------|--------------|
-| `AirDensity` $\rho$ | $1.225\,\mathrm{kg\,m^{-3}}$ | Poziom morza, wartość stała |
+| `AirDensitySeaLevel` $\rho_0$ | $1.225\,\mathrm{kg\,m^{-3}}$ | Powietrze suche, poziom morza, ISA |
+| `AirDensityScaleH` $H$ | $8500\,\mathrm{m}$ | Skala wysokości troposfery (~ISA 8.4–8.5 km) |
 | `DefaultDragArea` $S_{\mathrm{ref}}$ | $63.6\,\mathrm{m^{2}}$ | $\approx\pi(4.5\,\mathrm{m})^{2}$ (spód) |
 | `DefaultDragCd` $C_{d0}$ | $1.0$ | Rząd wielkości oporu osiowego / na spód |
 | `DefaultDragCd90` $C_{d90}$ | $7.08$ | $C_{d0}\cdot(450/63.6)$; planform $\approx 50\times 9\,\mathrm{m}$ przy crossflow $C_{d}\sim 1$ względem planformu, wyrażone względem bazowego $S_{\mathrm{ref}}$ |
@@ -134,12 +147,13 @@ Wartości mają charakter oszacowań inżynierskich, nie dopasowań z tunelu aer
 | Osobne $C_N$ / $C_A$ (lub $C_d + C_l$) | $C_d(\alpha_d)$ oraz $C_l(\alpha_l)$ w osiach wiatru |
 | $C_{dn}(M_n,Re_n)$, współczynnik smukłości $\eta$ | Stałe $C_{d0}$, $C_{d90}$ |
 | Moment aerodynamiczny względem COP | Siła wyłącznie w COM |
-| Atmosfera i wiatr | Stałe $\rho$; wiatr jako jeden wektor $\mathbf{W}$ w COM (bez gradientu wzdłuż kadłuba) |
+| Atmosfera i wiatr | $\rho(h)$ eksponencjalne w COM; jeden wektor $\mathbf{W}$ w COM |
 
 ## Mapowanie na kod
 
 | Wielkość | Symbol / API |
 |----------|--------------|
+| $\rho(h)$ | `AirDensityAt(h)`, `Rocket.AirDensity()` |
 | $\mathbf{v}_{\mathrm{rel}}$ | `AirVel()` |
 | $\alpha_d$ | `AttackAngle()` |
 | $C_d(\alpha_d)$ | `DragCoeff()` |
@@ -148,12 +162,6 @@ Wartości mają charakter oszacowań inżynierskich, nie dopasowań z tunelu aer
 | $\mathbf{F}_l$ | `LiftForce()` |
 | $\mathbf{F}_{\mathrm{aero}}$ | `AeroForce()` = `DragForce` + `LiftForce` |
 | Całkowanie | `Step` → `force.Add(r.AeroForce())` |
-| Testy regresji | `TestAeroForceZeroVel`, `TestAeroForceOpposesVel`, `TestDragCoeffVsAttack`, `TestLiftCoeffVsAttack`, `TestAeroWindMatchesVel`, `TestAeroWindPushesSideways` |
-
-## Prace przyszłe
-
-- Moment aerodynamiczny (COP ≠ COM).
-- $\rho(h)$ oraz tabelaryczne współczynniki.
-- Model w osiach ciała ($C_n\sim\sin^{2}\alpha$) zamiast (lub obok) osi wiatru.
+| Testy regresji | `TestAeroForceZeroVel`, `TestAeroForceOpposesVel`, `TestDragCoeffVsAttack`, `TestLiftCoeffVsAttack`, `TestAeroWindMatchesVel`, `TestAeroWindPushesSideways`, `TestAirDensityAtProfile`, `TestAeroForceScalesWithDensity` |
 
 Przy każdej zmianie równań aerodynamicznych w kodzie należy zaktualizować ten dokument w tej samej zmianie.
